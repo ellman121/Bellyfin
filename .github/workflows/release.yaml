@@ -1,120 +1,88 @@
-# Tests every push and pull request. On main, when bellyfin/config.yaml has a
-# version that hasn't been published yet, it also builds the app images for
-# both architectures, pushes them to GitHub Container Registry, and creates a
-# GitHub release vX.Y.Z with that version's changelog section.
+# The one-click release: Actions → Release → Run workflow, pick patch, minor
+# or major. It tests main, builds and pushes the images for the new version,
+# then commits the version bump and changelog to main, tags it and creates the
+# GitHub release. Images come first, so Home Assistant never offers a version
+# whose images don't exist yet.
 #
-# Home Assistant reads the version from config.yaml on main and pulls
-# ghcr.io/<owner>/<arch>-bellyfin:<version>, so a version bump becomes an
-# update in Home Assistant once this workflow has finished.
-name: Test and release
+# Release notes: the "## Unreleased" section of bellyfin/CHANGELOG.md if it has
+# content, otherwise the commit subjects since the last release.
+name: Release
 
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
+    inputs:
+      bump:
+        description: Version part to increase
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg mkvtoolnix espeak-ng
-          pip install "ffsubsync==0.5.1" pyflakes pyyaml
-      - name: Lint
-        run: python -m pyflakes bellyfin/*.py tests/*.py
-      - name: Unit tests
-        run: python -m unittest discover -s tests -p "test_*.py" -v
-      - name: End-to-end tests
-        run: |
-          python tests/e2e.py --shift 3
-          python tests/e2e.py --shift -2
-          python tests/e2e.py --shift 0
-          python tests/e2e.py --shift 3 --messy
-      - name: Settings consistency
-        run: python tests/check_config.py
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yaml
 
-  version:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  prepare:
     needs: test
     runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.v.outputs.version }}
-      owner: ${{ steps.v.outputs.owner }}
-      publish: ${{ steps.v.outputs.publish }}
+      version: ${{ steps.bump.outputs.version }}
     steps:
       - uses: actions/checkout@v6
-      - id: v
+        with:
+          fetch-depth: 0   # tags and history for the release notes
+      - id: bump
+        run: python3 .github/scripts/bump.py "${{ inputs.bump }}"
+      - name: Check the version is new
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(python3 -c "import yaml;print(yaml.safe_load(open('bellyfin/config.yaml'))['version'])")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "v$version is already released; nothing to publish"
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
+          if gh release view "v${{ steps.bump.outputs.version }}" >/dev/null 2>&1; then
+            echo "::error::v${{ steps.bump.outputs.version }} already exists"
+            exit 1
           fi
 
-  build:
-    needs: version
-    if: needs.version.outputs.publish == 'true'
-    strategy:
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: aarch64
-            runner: ubuntu-24.04-arm   # native ARM runner, no emulation
-    runs-on: ${{ matrix.runner }}
+  images:
+    needs: prepare
     permissions:
       contents: read
       packages: write
-    steps:
-      - uses: actions/checkout@v6
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: bellyfin
-          push: true
-          build-args: |
-            BUILD_ARCH=${{ matrix.arch }}
-            BUILD_VERSION=${{ needs.version.outputs.version }}
-          tags: |
-            ghcr.io/${{ needs.version.outputs.owner }}/${{ matrix.arch }}-bellyfin:${{ needs.version.outputs.version }}
-            ghcr.io/${{ needs.version.outputs.owner }}/${{ matrix.arch }}-bellyfin:latest
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ needs.version.outputs.version }}
+    uses: ./.github/workflows/images.yaml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      ref: ${{ github.sha }}
 
   release:
-    needs: [version, build]
+    needs: [prepare, images]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
-      - name: Create GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
+        with:
+          ref: ${{ github.sha }}   # exactly what was tested and built
+          fetch-depth: 0
+      - name: Commit the version bump and changelog
         run: |
-          # This version's section of the changelog becomes the release notes.
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 .github/scripts/bump.py "${{ inputs.bump }}" --write
+          grep -q "^version: \"$VERSION\"" bellyfin/config.yaml
+          git commit -am "Release v$VERSION"
+          # Fails (and releases nothing) if main moved since this run started.
+          git push origin HEAD:main
+      - name: Tag and create the GitHub release
+        run: |
           awk -v v="## $VERSION" '$0==v{on=1;next} /^## /{on=0} on' bellyfin/CHANGELOG.md > notes.md
-          gh release create "v$VERSION" --title "Bellyfin $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
+          gh release create "v$VERSION" --title "Bellyfin $VERSION" --notes-file notes.md \
+            --target "$(git rev-parse HEAD)"

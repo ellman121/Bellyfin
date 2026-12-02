@@ -1,0 +1,35 @@
+# Reusable: lint, unit tests, end-to-end tests and the settings check.
+# Called by ci.yaml (every push and pull request) and release.yaml.
+name: Tests
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg mkvtoolnix espeak-ng
+          pip install "ffsubsync==0.5.1" pyflakes pyyaml
+      - name: Lint
+        run: python -m pyflakes bellyfin/*.py tests/*.py .github/scripts/*.py
+      - name: Unit tests
+        run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: End-to-end tests
+        run: |
+          python tests/e2e.py --shift 3
+          python tests/e2e.py --shift -2
+          python tests/e2e.py --shift 0
+          python tests/e2e.py --shift 3 --messy
+      - name: Settings consistency
+        run: python tests/check_config.py

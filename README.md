@@ -31,13 +31,20 @@ Updates appear in Home Assistant like any other app update.
 
 ## Releasing
 
-1. Bump `version` in `bellyfin/config.yaml` and add a matching `## X.Y.Z`
-   section at the top of `bellyfin/CHANGELOG.md`.
-2. Push to `main`. The [workflow](.github/workflows/release.yaml) runs the
-   tests, builds the images for both architectures, pushes them to GitHub
-   Container Registry and creates the GitHub release `vX.Y.Z` with that
-   changelog section.
-3. Home Assistant offers the update once the workflow has finished.
+1. Optional: write release notes under a `## Unreleased` heading at the top of
+   `bellyfin/CHANGELOG.md`. Without one, the notes are the commit subjects
+   since the last release.
+2. On GitHub, open **Actions → Release → Run workflow**, pick **patch**,
+   **minor** or **major**, and run it.
+
+The [workflow](.github/workflows/release.yaml) tests `main`, builds and pushes
+the images for the new version, then commits the version bump and changelog
+to `main`, tags it `vX.Y.Z` and creates the GitHub release. Home Assistant
+offers the update once it has finished (roughly 15 minutes).
+
+Bumping `version` in `bellyfin/config.yaml` by hand and pushing to `main` also
+releases, via [CI](.github/workflows/ci.yaml); add a matching changelog section
+first.
 
 ## Development
 
