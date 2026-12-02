@@ -32,7 +32,9 @@ for key, (section, name) in bellyfin.OPTION_SECTIONS.items():
     if name not in fields.get(section, {}).get("fields", {}):
         errors.append(f"{section}.{name}: missing from translations")
 count = sum(len(v) for v in config["options"].values())
-if count != len(bellyfin.OPTION_SECTIONS) or set(bellyfin.DEFAULTS) != set(bellyfin.OPTION_SECTIONS):
+if count != len(bellyfin.OPTION_SECTIONS) or set(bellyfin.DEFAULTS) != set(
+    bellyfin.OPTION_SECTIONS
+):
     errors.append("options, OPTION_SECTIONS and DEFAULTS don't list the same settings")
 if config["url"].rstrip("/").lower() != repo["url"].rstrip("/").lower():
     errors.append("config.yaml url and repository.yaml url differ")

@@ -24,22 +24,38 @@ def _segment(kind: int, pts: int, payload: bytes) -> bytes:
     return b"PG" + struct.pack(">IIBH", pts, 0, kind, len(payload)) + payload
 
 
-def write_pgs(path: Path, start_s: float = 1.0, end_s: float = 3.0,
-              width: int = 320, height: int = 180) -> None:
+def write_pgs(
+    path: Path,
+    start_s: float = 1.0,
+    end_s: float = 3.0,
+    width: int = 320,
+    height: int = 180,
+) -> None:
     """Write a minimal two-display-set PGS (.sup) file."""
     obj_w, obj_h = 32, 8
     rle = b"".join(b"\x01" * obj_w + b"\x00\x00" for _ in range(obj_h))  # colour 1, EOL
     out = bytearray()
     for pts, show in ((int(start_s * 90000), True), (int(end_s * 90000), False)):
         n_objects = 1 if show else 0
-        pcs = struct.pack(">HHBHBBBB", width, height, 0x10, 1 if show else 2,
-                          0x80 if show else 0x00, 0, 0, n_objects)
+        pcs = struct.pack(
+            ">HHBHBBBB",
+            width,
+            height,
+            0x10,
+            1 if show else 2,
+            0x80 if show else 0x00,
+            0,
+            0,
+            n_objects,
+        )
         if show:
             pcs += struct.pack(">HBBHH", 0, 0, 0, 10, 10)
         out += _segment(0x16, pts, pcs)
         out += _segment(0x17, pts, struct.pack(">BBHHHH", 1, 0, 10, 10, obj_w, obj_h))
         if show:
-            pds = struct.pack(">BB", 0, 0) + struct.pack(">BBBBB", 1, 235, 128, 128, 255)
+            pds = struct.pack(">BB", 0, 0) + struct.pack(
+                ">BBBBB", 1, 235, 128, 128, 255
+            )
             out += _segment(0x14, pts, pds)
             data = struct.pack(">HH", obj_w, obj_h) + rle
             ods = struct.pack(">HBB", 0, 0, 0xC0) + len(data).to_bytes(3, "big") + data
@@ -49,9 +65,13 @@ def write_pgs(path: Path, start_s: float = 1.0, end_s: float = 3.0,
 
 
 def run(*cmd, ok=(0,)) -> None:
-    proc = subprocess.run([str(c) for c in cmd], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    proc = subprocess.run(
+        [str(c) for c in cmd], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+    )
     if proc.returncode not in ok:
-        raise RuntimeError(f"{cmd[0]} failed ({proc.returncode}): {proc.stderr.decode()[-500:]}")
+        raise RuntimeError(
+            f"{cmd[0]} failed ({proc.returncode}): {proc.stderr.decode()[-500:]}"
+        )
 
 
 def make_mkv(path: Path, work: Path, tracks: list[dict], seconds: int = 5) -> Path:
@@ -63,9 +83,26 @@ def make_mkv(path: Path, work: Path, tracks: list[dict], seconds: int = 5) -> Pa
     """
     work.mkdir(parents=True, exist_ok=True)
     base = work / "base.mkv"
-    run("ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s=320x180:d={seconds}:r=10",
-        "-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}",
-        "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", base)
+    run(
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=black:s=320x180:d={seconds}:r=10",
+        "-f",
+        "lavfi",
+        "-i",
+        f"sine=frequency=440:duration={seconds}",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-c:a",
+        "aac",
+        "-shortest",
+        base,
+    )
     sup = work / "src.sup"
     write_pgs(sup)
     args = ["mkvmerge", "-q", "-o", path, base]
@@ -97,9 +134,30 @@ def make_dvb_mkv(path: Path, work: Path, seconds: int = 5) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     sup = work / "src.sup"
     write_pgs(sup)
-    run("ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s=320x180:d={seconds}:r=10",
-        "-fix_sub_duration", "-i", sup, "-map", "0", "-map", "1",
-        "-c:v", "libx264", "-preset", "ultrafast", "-c:s", "dvbsub", "-t", str(seconds), path)
+    run(
+        "ffmpeg",
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        f"color=c=black:s=320x180:d={seconds}:r=10",
+        "-fix_sub_duration",
+        "-i",
+        sup,
+        "-map",
+        "0",
+        "-map",
+        "1",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-c:s",
+        "dvbsub",
+        "-t",
+        str(seconds),
+        path,
+    )
     return path
 
 

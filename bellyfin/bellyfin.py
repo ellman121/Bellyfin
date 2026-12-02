@@ -36,7 +36,11 @@ from typing import Iterator, Optional
 
 import strip
 from naming import (
-    EPISODE_RE, clean_video_stem, subtitle_name, subtitle_tags, words,
+    EPISODE_RE,
+    clean_video_stem,
+    subtitle_name,
+    subtitle_tags,
+    words,
 )
 
 OPTIONS_FILE = Path(os.environ.get("BELLYFIN_OPTIONS_FILE", "/data/options.json"))
@@ -59,7 +63,13 @@ TAG_SEPARATORS = frozenset(".-_ [(")
 FRAMERATE_EPSILON = 0.0005
 # Like Jellyfin: a folder containing this file is skipped, with everything below it.
 IGNORE_MARKER = ".ignore"
-SKIP_DIRS = {"@eaDir", "#recycle", "lost+found", "$RECYCLE.BIN", "System Volume Information"}
+SKIP_DIRS = {
+    "@eaDir",
+    "#recycle",
+    "lost+found",
+    "$RECYCLE.BIN",
+    "System Volume Information",
+}
 
 # Internal (flat) option names and their defaults. The settings page groups them
 # into sections; OPTION_SECTIONS maps each one to its place there.
@@ -120,10 +130,10 @@ FRAMERATE_RE = re.compile(r"framerate scale factor:\s*(\d+(?:\.\d+)?)")
 LOW_QUALITY_RE = re.compile(r"low-quality alignment \(([^)]*)\)")
 
 # Outcomes. DONE statuses are never retried while the file is unchanged.
-SYNCED = "synced"          # subtitle rewritten with corrected timing
-IN_SYNC = "in_sync"        # offset below threshold, file left untouched
+SYNCED = "synced"  # subtitle rewritten with corrected timing
+IN_SYNC = "in_sync"  # offset below threshold, file left untouched
 LOW_QUALITY = "low_quality"  # alignment untrustworthy, file left untouched
-FAILED = "failed"          # ffsubsync errored or timed out
+FAILED = "failed"  # ffsubsync errored or timed out
 DONE = {SYNCED, IN_SYNC}
 
 log = logging.getLogger("bellyfin")
@@ -174,8 +184,12 @@ def load_options(path: Path = OPTIONS_FILE) -> dict:
             options[key] = raw[section][field_name]
         elif key in raw:
             options[key] = raw[key]
-    options["video_extensions"] = [e.lower().lstrip(".") for e in options["video_extensions"]]
-    options["subtitle_extensions"] = [e.lower().lstrip(".") for e in options["subtitle_extensions"]]
+    options["video_extensions"] = [
+        e.lower().lstrip(".") for e in options["video_extensions"]
+    ]
+    options["subtitle_extensions"] = [
+        e.lower().lstrip(".") for e in options["subtitle_extensions"]
+    ]
     times = []
     for t in options["schedule_times"] or []:
         m = TIME_RE.match(str(t).strip())
@@ -195,7 +209,9 @@ def load_state(path: Path = STATE_FILE) -> dict:
     except json.JSONDecodeError:
         broken = path.with_suffix(".broken.json")
         path.replace(broken)
-        log.error("State file was unreadable; moved it to %s and starting fresh", broken)
+        log.error(
+            "State file was unreadable; moved it to %s and starting fresh", broken
+        )
         return {"version": STATE_VERSION, "files": {}}
     state.setdefault("files", {})
     return state
@@ -214,34 +230,50 @@ def save_state(state: dict, path: Path = STATE_FILE) -> None:
 @dataclass
 class Folder:
     path: Path
-    entries: list[str]                         # file and folder names, sorted
-    videos: dict[str, str]                     # lowercased stem -> video file name
+    entries: list[str]  # file and folder names, sorted
+    videos: dict[str, str]  # lowercased stem -> video file name
     jobs: list[Job] = field(default_factory=list)
 
 
-def walk(root: Path, video_exts: list[str], sub_exts: list[str],
-         fuzzy: bool = True) -> Iterator[Folder]:
+def walk(
+    root: Path, video_exts: list[str], sub_exts: list[str], fuzzy: bool = True
+) -> Iterator[Folder]:
     """Yield every folder under root that contains at least one video."""
     for dirpath, dirnames, filenames in os.walk(root):
         if IGNORE_MARKER in filenames:
             log.info("Ignored (has %s): %s", IGNORE_MARKER, rel(Path(dirpath)))
             dirnames[:] = []
             continue
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS)
-        folder = scan_folder(Path(dirpath), filenames, dirnames, video_exts, sub_exts, fuzzy)
+        dirnames[:] = sorted(
+            d for d in dirnames if not d.startswith(".") and d not in SKIP_DIRS
+        )
+        folder = scan_folder(
+            Path(dirpath), filenames, dirnames, video_exts, sub_exts, fuzzy
+        )
         if folder is not None:
             yield folder
 
 
-def rescan(folder: Folder, video_exts: list[str], sub_exts: list[str], fuzzy: bool) -> Folder:
+def rescan(
+    folder: Folder, video_exts: list[str], sub_exts: list[str], fuzzy: bool
+) -> Folder:
     names = os.listdir(folder.path)
     dirnames = [n for n in names if (folder.path / n).is_dir()]
     filenames = [n for n in names if n not in dirnames]
-    return scan_folder(folder.path, filenames, dirnames, video_exts, sub_exts, fuzzy) or folder
+    return (
+        scan_folder(folder.path, filenames, dirnames, video_exts, sub_exts, fuzzy)
+        or folder
+    )
 
 
-def scan_folder(path: Path, filenames: list[str], dirnames: list[str], video_exts: list[str],
-                sub_exts: list[str], fuzzy: bool) -> Optional[Folder]:
+def scan_folder(
+    path: Path,
+    filenames: list[str],
+    dirnames: list[str],
+    video_exts: list[str],
+    sub_exts: list[str],
+    fuzzy: bool,
+) -> Optional[Folder]:
     videos: dict[str, str] = {}
     # Earlier extensions in the option list win when several videos share a name.
     for ext in reversed(video_exts):
@@ -271,8 +303,9 @@ def scan_folder(path: Path, filenames: list[str], dirnames: list[str], video_ext
     return folder
 
 
-def find_jobs(root: Path, video_exts: list[str], sub_exts: list[str],
-              fuzzy: bool = True) -> Iterator[Job]:
+def find_jobs(
+    root: Path, video_exts: list[str], sub_exts: list[str], fuzzy: bool = True
+) -> Iterator[Job]:
     """Yield (subtitle, video) pairs under root, matched by file name."""
     for folder in walk(root, video_exts, sub_exts, fuzzy):
         yield from folder.jobs
@@ -308,8 +341,11 @@ def fuzzy_match_video(sub_stem: str, videos: dict[str, str]) -> Optional[str]:
     sub_words = words(sub_stem)
     episodes = {w for w in sub_words if EPISODE_RE.match(w)}
     # A subtitle naming an episode (S01E10) may only pair with a video naming it too.
-    candidates = {stem: name for stem, name in videos.items()
-                  if not episodes or episodes & words(stem)}
+    candidates = {
+        stem: name
+        for stem, name in videos.items()
+        if not episodes or episodes & words(stem)
+    }
     if not candidates:
         return None
     videos = candidates
@@ -352,16 +388,27 @@ def plan_renames(folder: Folder, untagged_language: str) -> list[list[tuple[str,
         if new_stem != old_stem:
             group.append((video, new_stem + ext))
             for entry in folder.entries:
-                if entry in video_names or entry in paired_subs or entry.startswith("."):
+                if (
+                    entry in video_names
+                    or entry in paired_subs
+                    or entry.startswith(".")
+                ):
                     continue
-                if entry.endswith(BACKUP_SUFFIX) and entry[: -len(BACKUP_SUFFIX)] in paired_subs:
+                if (
+                    entry.endswith(BACKUP_SUFFIX)
+                    and entry[: -len(BACKUP_SUFFIX)] in paired_subs
+                ):
                     continue  # moved together with its subtitle below
-                if match_video(entry, folder.videos) == video:  # poster, .nfo, trickplay, …
-                    group.append((entry, new_stem + entry[len(old_stem):]))
+                if (
+                    match_video(entry, folder.videos) == video
+                ):  # poster, .nfo, trickplay, …
+                    group.append((entry, new_stem + entry[len(old_stem) :]))
         for sub in sorted(subs_by_video.get(video, [])):
             sub_stem, sub_ext = sub.rsplit(".", 1)
             language, flags = subtitle_tags(sub_stem, old_stem)
-            target = subtitle_name(new_stem, language, flags, sub_ext, untagged_language)
+            target = subtitle_name(
+                new_stem, language, flags, sub_ext, untagged_language
+            )
             if target != sub:
                 group.append((sub, target))
                 if sub + BACKUP_SUFFIX in existing:
@@ -371,13 +418,23 @@ def plan_renames(folder: Folder, untagged_language: str) -> list[list[tuple[str,
 
         sources = {old for old, _ in group}
         targets = [new for _, new in group]
-        conflicts = sorted({t for t in targets if targets.count(t) > 1}
-                           | {t for t in targets if t in claimed}
-                           | {t for t in targets if t in existing and t not in sources
-                              and not _same_name_ignoring_case(t, sources)})
+        conflicts = sorted(
+            {t for t in targets if targets.count(t) > 1}
+            | {t for t in targets if t in claimed}
+            | {
+                t
+                for t in targets
+                if t in existing
+                and t not in sources
+                and not _same_name_ignoring_case(t, sources)
+            }
+        )
         if conflicts:
-            log.warning("Not renaming %s: name(s) already taken: %s",
-                        rel(folder.path / video), ", ".join(conflicts))
+            log.warning(
+                "Not renaming %s: name(s) already taken: %s",
+                rel(folder.path / video),
+                ", ".join(conflicts),
+            )
             continue
         claimed.update(targets)
         groups.append(group)
@@ -388,8 +445,13 @@ def _same_name_ignoring_case(target: str, sources: set[str]) -> bool:
     return any(target.lower() == s.lower() for s in sources)
 
 
-def apply_renames(folder: Folder, groups: list[list[tuple[str, str]]], state_files: dict,
-                  undo_file: Optional[Path] = None, *other_state: dict) -> int:
+def apply_renames(
+    folder: Folder,
+    groups: list[list[tuple[str, str]]],
+    state_files: dict,
+    undo_file: Optional[Path] = None,
+    *other_state: dict,
+) -> int:
     """Rename on disk, carry state records along, and log an undo script."""
     undo: list[str] = []
     done = 0
@@ -398,7 +460,9 @@ def apply_renames(folder: Folder, groups: list[list[tuple[str, str]]], state_fil
             for old, new in group:
                 src, dst = folder.path / old, folder.path / new
                 if dst.exists() and not (src.exists() and os.path.samefile(src, dst)):
-                    log.warning("Not renaming %s: %s appeared in the meantime", rel(src), new)
+                    log.warning(
+                        "Not renaming %s: %s appeared in the meantime", rel(src), new
+                    )
                     continue
                 os.rename(src, dst)
                 undo.append(f"mv -n -- {shlex.quote(str(dst))} {shlex.quote(str(src))}")
@@ -419,15 +483,21 @@ def write_undo(lines: list[str], undo_file: Path) -> None:
         new = not undo_file.exists()
         with undo_file.open("a") as f:
             if new:
-                f.write("#!/bin/sh\n# Undo renames made by Bellyfin. Newest blocks are at the end;\n"
-                        "# run blocks in reverse order to undo several runs.\n")
+                f.write(
+                    "#!/bin/sh\n# Undo renames made by Bellyfin. Newest blocks are at the end;\n"
+                    "# run blocks in reverse order to undo several runs.\n"
+                )
             f.write(f"\n# {datetime.now().isoformat(timespec='seconds')}\n")
             f.write("\n".join(reversed(lines)) + "\n")
         if new:
             undo_file.chmod(0o755)
     except OSError as exc:
-        log.error("Could not write undo file %s: %s. Renames were:\n%s",
-                  undo_file, exc, "\n".join(lines))
+        log.error(
+            "Could not write undo file %s: %s. Renames were:\n%s",
+            undo_file,
+            exc,
+            "\n".join(lines),
+        )
 
 
 # --------------------------------------------------------------------------- decisions
@@ -438,7 +508,9 @@ def fingerprint(path: Path) -> dict:
     return {"size": st.st_size, "mtime_ns": st.st_mtime_ns}
 
 
-def should_process(record: Optional[dict], sub_fp: dict, video_fp: dict, retry_failed: bool) -> bool:
+def should_process(
+    record: Optional[dict], sub_fp: dict, video_fp: dict, retry_failed: bool
+) -> bool:
     if record is None or record.get("subtitle") != sub_fp:
         return True  # new, or the subtitle changed since we last saw it
     if record.get("status") in DONE:
@@ -452,12 +524,17 @@ def should_process(record: Optional[dict], sub_fp: dict, video_fp: dict, retry_f
 
 def run_ffsubsync(job: Job, out: Path, options: dict) -> tuple[int, str]:
     cmd = [
-        FFSUBSYNC, str(job.video),
-        "-i", str(job.subtitle),
-        "-o", str(out),
-        "--max-offset-seconds", str(options["max_offset_seconds"]),
+        FFSUBSYNC,
+        str(job.video),
+        "-i",
+        str(job.subtitle),
+        "-o",
+        str(out),
+        "--max-offset-seconds",
+        str(options["max_offset_seconds"]),
         "--skip-sync-on-low-quality",
-        "--quality-max-offset-seconds", str(options["max_offset_seconds"]),
+        "--quality-max-offset-seconds",
+        str(options["max_offset_seconds"]),
     ]
     cmd += shlex.split(options.get("extra_args") or "")
     # Lowest CPU and IO priority so playback on the same box keeps priority.
@@ -526,7 +603,9 @@ def process(job: Job, record: Optional[dict], options: dict) -> Outcome:
         try:
             code, output = run_ffsubsync(job, out, options)
         except subprocess.TimeoutExpired:
-            return Outcome(FAILED, detail=f"timed out after {options['timeout_minutes']} min")
+            return Outcome(
+                FAILED, detail=f"timed out after {options['timeout_minutes']} min"
+            )
         log.debug("ffsubsync output:\n%s", output)
         outcome = interpret(code, output, out, options["min_offset_seconds"])
         if outcome.status != SYNCED or options["dry_run"]:
@@ -549,13 +628,29 @@ def process(job: Job, record: Optional[dict], options: dict) -> Outcome:
 def _request_stop(signum, _frame) -> None:
     global _stop_requested
     _stop_requested = True
-    log.warning("Received signal %s; stopping (a running file is finished or rolled back first)",
-                signum)
+    log.warning(
+        "Received signal %s; stopping (a running file is finished or rolled back first)",
+        signum,
+    )
 
 
-COUNT_KEYS = (SYNCED, IN_SYNC, LOW_QUALITY, FAILED, "skipped", "sync_planned", "renamed",
-              "rename_planned", "stripped", "strip_planned", "tracks_saved", "tracks_planned",
-              "tracks_kept", "strip_skipped", "strip_failed")
+COUNT_KEYS = (
+    SYNCED,
+    IN_SYNC,
+    LOW_QUALITY,
+    FAILED,
+    "skipped",
+    "sync_planned",
+    "renamed",
+    "rename_planned",
+    "stripped",
+    "strip_planned",
+    "tracks_saved",
+    "tracks_planned",
+    "tracks_kept",
+    "strip_skipped",
+    "strip_failed",
+)
 
 
 def run(options: dict, state_path: Path = STATE_FILE) -> dict:
@@ -565,14 +660,27 @@ def run(options: dict, state_path: Path = STATE_FILE) -> dict:
     state.setdefault("mkv", {})
     counts = dict.fromkeys(COUNT_KEYS, 0)
     started = time.monotonic()
-    deadline = started + options["max_runtime_minutes"] * 60 if options["max_runtime_minutes"] else None
+    deadline = (
+        started + options["max_runtime_minutes"] * 60
+        if options["max_runtime_minutes"]
+        else None
+    )
     dry = options["dry_run"]
 
-    features = [name for key, name in (("rename_files", "file renaming"),
-                                       ("strip_image_subtitles", "image subtitle removal"),
-                                       ("sync_subtitles", "subtitle sync")) if options[key]]
-    log.info("Run started: %s%s", ", ".join(features) or "no features enabled",
-             " (dry run: changes are only logged)" if dry else "")
+    features = [
+        name
+        for key, name in (
+            ("rename_files", "file renaming"),
+            ("strip_image_subtitles", "image subtitle removal"),
+            ("sync_subtitles", "subtitle sync"),
+        )
+        if options[key]
+    ]
+    log.info(
+        "Run started: %s%s",
+        ", ".join(features) or "no features enabled",
+        " (dry run: changes are only logged)" if dry else "",
+    )
     stopped_early = False
     global _root
 
@@ -582,8 +690,10 @@ def run(options: dict, state_path: Path = STATE_FILE) -> dict:
             return True
         if deadline and time.monotonic() > deadline:
             if not stopped_early:
-                log.info("Reached max runtime of %s min; the rest continues next run",
-                         options["max_runtime_minutes"])
+                log.info(
+                    "Reached max runtime of %s min; the rest continues next run",
+                    options["max_runtime_minutes"],
+                )
             stopped_early = True
             return True
         return False
@@ -591,21 +701,33 @@ def run(options: dict, state_path: Path = STATE_FILE) -> dict:
     for root_str in options["media_paths"] if features else []:
         root = Path(root_str)
         if not root.is_dir():
-            log.warning("Media path %s does not exist or is not a folder, skipping", root)
+            log.warning(
+                "Media path %s does not exist or is not a folder, skipping", root
+            )
             continue
         _root = root
         log.info("Scanning %s", root)
-        for folder in walk(root, options["video_extensions"], options["subtitle_extensions"],
-                           options["fuzzy_matching"]):
+        for folder in walk(
+            root,
+            options["video_extensions"],
+            options["subtitle_extensions"],
+            options["fuzzy_matching"],
+        ):
             if out_of_time():
                 break
             patterns = options["exclude"]
             # A folder with any excluded entry is never renamed; excluded files aren't touched.
-            touched = any(fnmatch(str(folder.path / e), p) for e in folder.entries for p in patterns)
+            touched = any(
+                fnmatch(str(folder.path / e), p)
+                for e in folder.entries
+                for p in patterns
+            )
             if options["rename_files"] and not touched:
                 folder = tidy_names(folder, options, files, counts, state_path, state)
             if options["strip_image_subtitles"]:
-                strip_folder(folder, root, options, counts, state, state_path, out_of_time)
+                strip_folder(
+                    folder, root, options, counts, state, state_path, out_of_time
+                )
             if options["sync_subtitles"]:
                 for job in folder.jobs:
                     if any(fnmatch(str(job.subtitle), p) for p in patterns):
@@ -630,62 +752,116 @@ def run(options: dict, state_path: Path = STATE_FILE) -> dict:
 SUMMARY_ROWS = [
     ("renamed", "files renamed", "files renamed"),
     ("rename_planned", "files would be renamed", "files would be renamed"),
-    ("stripped", "MKV files stripped of image subtitles", "MKV files stripped of image subtitles"),
-    ("strip_planned", "MKV files would be stripped of image subtitles",
-     "MKV files would be stripped of image subtitles"),
-    ("tracks_saved", "image subtitle tracks saved and removed",
-     "image subtitle tracks saved and removed"),
-    ("tracks_planned", "image subtitle tracks would be saved and removed",
-     "image subtitle tracks would be saved and removed"),
-    ("tracks_kept", "image subtitle tracks kept (can't be saved, see warnings)",
-     "image subtitle tracks would be kept (can't be saved)"),
-    ("strip_skipped", "MKV files skipped (see warnings)", "MKV files skipped (see warnings)"),
-    ("strip_failed", "MKV files left unchanged after an error",
-     "MKV files left unchanged after an error"),
+    (
+        "stripped",
+        "MKV files stripped of image subtitles",
+        "MKV files stripped of image subtitles",
+    ),
+    (
+        "strip_planned",
+        "MKV files would be stripped of image subtitles",
+        "MKV files would be stripped of image subtitles",
+    ),
+    (
+        "tracks_saved",
+        "image subtitle tracks saved and removed",
+        "image subtitle tracks saved and removed",
+    ),
+    (
+        "tracks_planned",
+        "image subtitle tracks would be saved and removed",
+        "image subtitle tracks would be saved and removed",
+    ),
+    (
+        "tracks_kept",
+        "image subtitle tracks kept (can't be saved, see warnings)",
+        "image subtitle tracks would be kept (can't be saved)",
+    ),
+    (
+        "strip_skipped",
+        "MKV files skipped (see warnings)",
+        "MKV files skipped (see warnings)",
+    ),
+    (
+        "strip_failed",
+        "MKV files left unchanged after an error",
+        "MKV files left unchanged after an error",
+    ),
     (SYNCED, "subtitles shifted", "subtitles shifted"),
     ("sync_planned", "subtitles would be checked", "subtitles would be checked"),
     (IN_SYNC, "subtitles in sync, unchanged", "subtitles in sync, unchanged"),
-    (LOW_QUALITY, "subtitles with unreliable alignment, unchanged",
-     "subtitles with unreliable alignment, unchanged"),
-    (FAILED, "subtitles failed (see errors above)", "subtitles failed (see errors above)"),
-    ("skipped", "subtitles already handled in earlier runs",
-     "subtitles already handled in earlier runs"),
+    (
+        LOW_QUALITY,
+        "subtitles with unreliable alignment, unchanged",
+        "subtitles with unreliable alignment, unchanged",
+    ),
+    (
+        FAILED,
+        "subtitles failed (see errors above)",
+        "subtitles failed (see errors above)",
+    ),
+    (
+        "skipped",
+        "subtitles already handled in earlier runs",
+        "subtitles already handled in earlier runs",
+    ),
 ]
 
 
-def summary_lines(counts: dict, elapsed_min: float, dry: bool, stopped_early: bool) -> list[str]:
+def summary_lines(
+    counts: dict, elapsed_min: float, dry: bool, stopped_early: bool
+) -> list[str]:
     head = "Finished" if not stopped_early else "Stopped early (continues next run)"
     lines = [f"{head} in {elapsed_min:.1f} min{' (dry run)' if dry else ''}"]
-    rows = [(counts[key], dry_label if dry else label) for key, label, dry_label in SUMMARY_ROWS
-            if counts.get(key)]
+    rows = [
+        (counts[key], dry_label if dry else label)
+        for key, label, dry_label in SUMMARY_ROWS
+        if counts.get(key)
+    ]
     if not rows:
         lines.append("  nothing to do")
     width = max((len(str(n)) for n, _ in rows), default=1)
     lines += [f"  {n:>{width}} {label}" for n, label in rows]
     if dry:
-        lines.append("Nothing was changed. Turn off dry run to apply the changes above.")
+        lines.append(
+            "Nothing was changed. Turn off dry run to apply the changes above."
+        )
     return lines
 
 
-def write_history(counts: dict, elapsed_min: float, dry: bool, stopped_early: bool,
-                  history_file: Optional[Path] = None) -> None:
+def write_history(
+    counts: dict,
+    elapsed_min: float,
+    dry: bool,
+    stopped_early: bool,
+    history_file: Optional[Path] = None,
+) -> None:
     """Append a one-line run summary that survives app restarts (newest last)."""
     path = history_file or HISTORY_FILE
     if dry:
-        parts = [f"{counts['rename_planned']} would be renamed",
-                 f"{counts['strip_planned']} MKVs would be stripped",
-                 f"{counts['sync_planned']} subtitles would be checked"]
+        parts = [
+            f"{counts['rename_planned']} would be renamed",
+            f"{counts['strip_planned']} MKVs would be stripped",
+            f"{counts['sync_planned']} subtitles would be checked",
+        ]
     else:
         parts = [
-            f"{counts['renamed']} renamed", f"{counts['stripped']} MKVs stripped",
-            f"{counts[SYNCED]} shifted", f"{counts[IN_SYNC]} in sync",
+            f"{counts['renamed']} renamed",
+            f"{counts['stripped']} MKVs stripped",
+            f"{counts[SYNCED]} shifted",
+            f"{counts[IN_SYNC]} in sync",
             f"{counts[LOW_QUALITY]} unreliable",
             f"{counts[FAILED] + counts['strip_failed']} failed",
             f"{counts['skipped']} already handled",
         ]
-    flags = (" [dry run]" if dry else "") + (" [stopped early]" if stopped_early else "")
-    line = (f"{datetime.now().strftime('%Y-%m-%d %H:%M')}  {elapsed_min:6.1f} min  "
-            + " · ".join(parts) + flags)
+    flags = (" [dry run]" if dry else "") + (
+        " [stopped early]" if stopped_early else ""
+    )
+    line = (
+        f"{datetime.now().strftime('%Y-%m-%d %H:%M')}  {elapsed_min:6.1f} min  "
+        + " · ".join(parts)
+        + flags
+    )
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         old = path.read_text().splitlines() if path.exists() else []
@@ -694,8 +870,14 @@ def write_history(counts: dict, elapsed_min: float, dry: bool, stopped_early: bo
         log.warning("Could not write run history to %s: %s", path, exc)
 
 
-def tidy_names(folder: Folder, options: dict, files: dict, counts: dict,
-               state_path: Path, state: dict) -> Folder:
+def tidy_names(
+    folder: Folder,
+    options: dict,
+    files: dict,
+    counts: dict,
+    state_path: Path,
+    state: dict,
+) -> Folder:
     groups = plan_renames(folder, options["untagged_language"])
     if not groups:
         return folder
@@ -709,12 +891,17 @@ def tidy_names(folder: Folder, options: dict, files: dict, counts: dict,
     log.info("Renamed in %s:", rel(folder.path))
     counts["renamed"] += apply_renames(folder, groups, files, None, state["mkv"])
     save_state(state, state_path)
-    return rescan(folder, options["video_extensions"], options["subtitle_extensions"],
-                  options["fuzzy_matching"])
+    return rescan(
+        folder,
+        options["video_extensions"],
+        options["subtitle_extensions"],
+        options["fuzzy_matching"],
+    )
 
 
-def sync_one(job: Job, files: dict, options: dict, counts: dict, state: dict,
-             state_path: Path) -> None:
+def sync_one(
+    job: Job, files: dict, options: dict, counts: dict, state: dict, state_path: Path
+) -> None:
     key = str(job.subtitle)
     record = files.get(key)
     sub_fp, video_fp = fingerprint(job.subtitle), fingerprint(job.video)
@@ -723,8 +910,15 @@ def sync_one(job: Job, files: dict, options: dict, counts: dict, state: dict,
         return
     if options["dry_run"]:
         # Fast dry run: list what would be checked instead of running ffsubsync.
-        reason = ("new" if record is None else "changed since last check"
-                  if record.get("subtitle") != sub_fp else "retry")
+        reason = (
+            "new"
+            if record is None
+            else (
+                "changed since last check"
+                if record.get("subtitle") != sub_fp
+                else "retry"
+            )
+        )
         log.info("Would check %s (%s)", rel(job.subtitle), reason)
         counts["sync_planned"] += 1
         return
@@ -747,8 +941,15 @@ def sync_one(job: Job, files: dict, options: dict, counts: dict, state: dict,
     save_state(state, state_path)
 
 
-def strip_folder(folder: Folder, root: Path, options: dict, counts: dict, state: dict,
-                 state_path: Path, out_of_time) -> None:
+def strip_folder(
+    folder: Folder,
+    root: Path,
+    options: dict,
+    counts: dict,
+    state: dict,
+    state_path: Path,
+    out_of_time,
+) -> None:
     """Remove image subtitle tracks from the MKVs in one folder."""
     records: dict = state["mkv"]
     dry = options["dry_run"]
@@ -768,14 +969,22 @@ def strip_folder(folder: Folder, root: Path, options: dict, counts: dict, state:
             continue
         fp = fingerprint(mkv)
         record = records.get(str(mkv))
-        if record and record.get("fingerprint") == fp and record.get("status") in STRIP_DONE:
+        if (
+            record
+            and record.get("fingerprint") == fp
+            and record.get("status") in STRIP_DONE
+        ):
             continue
 
         def remember(status: str, **extra) -> None:
             if dry:
                 return
-            records[str(mkv)] = {"status": status, "fingerprint": fingerprint(mkv), **extra,
-                                 "updated": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            records[str(mkv)] = {
+                "status": status,
+                "fingerprint": fingerprint(mkv),
+                **extra,
+                "updated": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
             save_state(state, state_path)
 
         try:
@@ -792,7 +1001,11 @@ def strip_folder(folder: Folder, root: Path, options: dict, counts: dict, state:
             log.info("Would remove image subtitles from %s:", rel(mkv))
             for track in plan.tracks:
                 if track.id in plan.candidates:
-                    log.info("  %s → %s", track.describe(), strip.shown(plan.preview(track.id)))
+                    log.info(
+                        "  %s → %s",
+                        track.describe(),
+                        strip.shown(plan.preview(track.id)),
+                    )
                     counts["tracks_planned"] += 1
                 else:
                     log.info("  %s: would be kept (can't be saved)", track.describe())
@@ -803,14 +1016,20 @@ def strip_folder(folder: Folder, root: Path, options: dict, counts: dict, state:
 
         if not plan.candidates:
             for track in plan.unextractable:
-                log.warning("Keeping %s in %s: mkvextract can't save this format",
-                            track.describe(), rel(mkv))
+                log.warning(
+                    "Keeping %s in %s: mkvextract can't save this format",
+                    track.describe(),
+                    rel(mkv),
+                )
             counts["tracks_kept"] += len(plan.tracks)
             remember("kept", kept=len(plan.tracks))
             continue
         if mkv.stat().st_nlink > 1:
-            log.warning("Skipping %s: it is hard-linked; replacing it would break the link "
-                        "and use the space twice", rel(mkv))
+            log.warning(
+                "Skipping %s: it is hard-linked; replacing it would break the link "
+                "and use the space twice",
+                rel(mkv),
+            )
             counts["strip_skipped"] += 1
             continue
         enough, detail = strip.free_space_ok(mkv)
@@ -824,10 +1043,13 @@ def strip_folder(folder: Folder, root: Path, options: dict, counts: dict, state:
             strip.ensure_archive_marker(root)
         t0 = time.monotonic()
         try:
-            result = strip.strip(plan, STRIP_TIMEOUT_SECONDS,
-                                 before_swap=lambda: not _stop_requested)
+            result = strip.strip(
+                plan, STRIP_TIMEOUT_SECONDS, before_swap=lambda: not _stop_requested
+            )
         except subprocess.TimeoutExpired:
-            log.error("  left unchanged: timed out after %d min", STRIP_TIMEOUT_SECONDS // 60)
+            log.error(
+                "  left unchanged: timed out after %d min", STRIP_TIMEOUT_SECONDS // 60
+            )
             counts["strip_failed"] += 1
             continue
         except (strip.StripError, OSError) as exc:
@@ -842,21 +1064,38 @@ def strip_folder(folder: Folder, root: Path, options: dict, counts: dict, state:
             counts["tracks_kept"] += result.kept
             remember("kept", kept=result.kept)
         else:
-            log.info("  done: %d track(s) removed%s (took %.0f s)", result.saved,
-                     f", {result.kept} kept" if result.kept else "", time.monotonic() - t0)
+            log.info(
+                "  done: %d track(s) removed%s (took %.0f s)",
+                result.saved,
+                f", {result.kept} kept" if result.kept else "",
+                time.monotonic() - t0,
+            )
             counts["stripped"] += 1
             counts["tracks_saved"] += result.saved
             counts["tracks_kept"] += result.kept
-            remember("stripped" if not result.kept else "kept", saved=result.saved, kept=result.kept)
+            remember(
+                "stripped" if not result.kept else "kept",
+                saved=result.saved,
+                kept=result.kept,
+            )
 
 
 def report(job: Job, o: Outcome, took: float, dry: bool) -> None:
     offset = f"{o.offset:+.2f} s" if o.offset is not None else "n/a"
-    rate = (f", framerate ×{o.framerate:.3f}"
-            if o.framerate and abs(o.framerate - 1) > FRAMERATE_EPSILON else "")
+    rate = (
+        f", framerate ×{o.framerate:.3f}"
+        if o.framerate and abs(o.framerate - 1) > FRAMERATE_EPSILON
+        else ""
+    )
     took_s = f"{took:.0f} s"
     if o.status == SYNCED:
-        log.info("  %s by %s%s (took %s)", "would shift" if dry else "shifted", offset, rate, took_s)
+        log.info(
+            "  %s by %s%s (took %s)",
+            "would shift" if dry else "shifted",
+            offset,
+            rate,
+            took_s,
+        )
     elif o.status == IN_SYNC:
         log.info("  in sync, unchanged (off by %s, took %s)", offset, took_s)
     elif o.status == LOW_QUALITY:
@@ -901,21 +1140,32 @@ def main() -> int:
     )
     signal.signal(signal.SIGTERM, _request_stop)
     signal.signal(signal.SIGINT, _request_stop)
-    missing = [tool for tool, needed in ((FFSUBSYNC, options["sync_subtitles"]),
-                                          (strip.MKVMERGE, options["strip_image_subtitles"]),
-                                          (strip.MKVEXTRACT, options["strip_image_subtitles"]),
-                                          (strip.FFPROBE, options["strip_image_subtitles"]))
-               if needed and shutil.which(tool) is None and not Path(tool).is_file()]
+    missing = [
+        tool
+        for tool, needed in (
+            (FFSUBSYNC, options["sync_subtitles"]),
+            (strip.MKVMERGE, options["strip_image_subtitles"]),
+            (strip.MKVEXTRACT, options["strip_image_subtitles"]),
+            (strip.FFPROBE, options["strip_image_subtitles"]),
+        )
+        if needed and shutil.which(tool) is None and not Path(tool).is_file()
+    ]
     if missing:
         log.error("Required tool(s) not found: %s", ", ".join(missing))
         return 1
     times = options["schedule_times"]
-    log.info("Bellyfin %s started. Run times: %s (time zone %s)", VERSION,
-             ", ".join(times) or "none", os.environ.get("TZ") or time.strftime("%Z"))
+    log.info(
+        "Bellyfin %s started. Run times: %s (time zone %s)",
+        VERSION,
+        ", ".join(times) or "none",
+        os.environ.get("TZ") or time.strftime("%Z"),
+    )
     if options["run_on_start"]:
         run(options)
     if not times:
-        log.info("No run times set, so Bellyfin stops here. Add times under Schedule to keep it running.")
+        log.info(
+            "No run times set, so Bellyfin stops here. Add times under Schedule to keep it running."
+        )
         return 0
     while not _stop_requested:
         when = next_run(datetime.now(), times)

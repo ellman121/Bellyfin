@@ -35,13 +35,24 @@ FFPROBE = os.environ.get("BELLYFIN_FFPROBE", "ffprobe")
 IMAGE_CODECS = {"S_HDMV/PGS": "sup", "S_VOBSUB": "idx", "S_DVBSUB": None}
 ARCHIVE_DIR = ".bellyfin-subs"
 TMP_MKV_SUFFIX = ".bellyfin-tmp.mkv"
-GIB = 1024 ** 3
+GIB = 1024**3
 DURATION_TOLERANCE_NS = 1_000_000_000
 # Track properties that must survive the remux unchanged.
 KEPT_PROPERTIES = (
-    "codec_id", "language", "language_ietf", "track_name", "default_track", "forced_track",
-    "enabled_track", "flag_hearing_impaired", "flag_visual_impaired", "flag_original",
-    "flag_commentary", "pixel_dimensions", "display_dimensions", "audio_channels",
+    "codec_id",
+    "language",
+    "language_ietf",
+    "track_name",
+    "default_track",
+    "forced_track",
+    "enabled_track",
+    "flag_hearing_impaired",
+    "flag_visual_impaired",
+    "flag_original",
+    "flag_commentary",
+    "pixel_dimensions",
+    "display_dimensions",
+    "audio_channels",
     "audio_sampling_frequency",
 )
 
@@ -54,7 +65,7 @@ class StripError(Exception):
 class Track:
     id: int
     codec_id: str
-    language: Optional[str]          # ISO 639-1 where known, None for und
+    language: Optional[str]  # ISO 639-1 where known, None for und
     forced: bool
     hearing_impaired: bool
     name: str
@@ -64,21 +75,29 @@ class Track:
         return IMAGE_CODECS.get(self.codec_id) is not None
 
     def describe(self) -> str:
-        kind = {"S_HDMV/PGS": "PGS", "S_VOBSUB": "VobSub", "S_DVBSUB": "DVB"}[self.codec_id]
-        extra = "".join([", forced" if self.forced else "", ", SDH" if self.hearing_impaired else "",
-                         f", “{self.name}”" if self.name else ""])
+        kind = {"S_HDMV/PGS": "PGS", "S_VOBSUB": "VobSub", "S_DVBSUB": "DVB"}[
+            self.codec_id
+        ]
+        extra = "".join(
+            [
+                ", forced" if self.forced else "",
+                ", SDH" if self.hearing_impaired else "",
+                f", “{self.name}”" if self.name else "",
+            ]
+        )
         return f"track {self.id} {kind} {self.language or 'und'}{extra}"
 
 
 @dataclass
 class Plan:
     """What would happen to one MKV."""
+
     mkv: Path
     info: dict
-    tracks: list[Track]                                    # all image tracks
+    tracks: list[Track]  # all image tracks
     # track id -> file names to try, in order (.sup, or .idx for a VobSub pair)
     candidates: dict[int, list[Path]] = field(default_factory=dict)
-    saved: dict[int, Path] = field(default_factory=dict)   # filled by extract()
+    saved: dict[int, Path] = field(default_factory=dict)  # filled by extract()
     unextractable: list[Track] = field(default_factory=list)
 
     @property
@@ -97,7 +116,7 @@ class Plan:
 
 @dataclass
 class Result:
-    status: str                     # stripped | clean | kept | skipped | failed
+    status: str  # stripped | clean | kept | skipped | failed
     saved: int = 0
     kept: int = 0
     detail: str = ""
@@ -106,19 +125,29 @@ class Result:
 # --------------------------------------------------------------------------- inspection
 
 
-def run_tool(cmd: list[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
+def run_tool(
+    cmd: list[str], timeout: Optional[int] = None
+) -> subprocess.CompletedProcess:
     prefix = ["nice", "-n", "19"] if shutil.which("nice") else []
     if shutil.which("ionice"):
         prefix += ["ionice", "-c", "3"]
     log.debug("Running: %s", " ".join(prefix + cmd))
-    return subprocess.run(prefix + cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          text=True, errors="replace", timeout=timeout)
+    return subprocess.run(
+        prefix + cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+    )
 
 
 def identify(path: Path) -> dict:
     proc = run_tool([MKVMERGE, "-J", str(path)], timeout=300)
     if proc.returncode not in (0, 1):
-        raise StripError(f"mkvmerge -J failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        raise StripError(
+            f"mkvmerge -J failed: {proc.stderr.strip() or proc.stdout.strip()}"
+        )
     try:
         info = json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
@@ -132,14 +161,28 @@ def identify(path: Path) -> dict:
 def ffprobe_counts(path: Path) -> tuple[int, int]:
     """(tracks, attachments) as ffprobe sees them. ffprobe shows attached cover
     images as video streams, so those count as attachments here."""
-    proc = run_tool([FFPROBE, "-v", "error", "-show_entries",
-                     "stream=codec_type:stream_disposition=attached_pic", "-of", "json",
-                     str(path)], timeout=300)
+    proc = run_tool(
+        [
+            FFPROBE,
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type:stream_disposition=attached_pic",
+            "-of",
+            "json",
+            str(path),
+        ],
+        timeout=300,
+    )
     if proc.returncode != 0:
         raise StripError(f"ffprobe failed: {proc.stderr.strip()}")
     streams = json.loads(proc.stdout or "{}").get("streams", [])
-    attachments = sum(1 for st in streams if st.get("codec_type") == "attachment"
-                      or st.get("disposition", {}).get("attached_pic") == 1)
+    attachments = sum(
+        1
+        for st in streams
+        if st.get("codec_type") == "attachment"
+        or st.get("disposition", {}).get("attached_pic") == 1
+    )
     return len(streams) - attachments, attachments
 
 
@@ -161,12 +204,16 @@ def image_tracks(info: dict) -> list[Track]:
         props = t.get("properties", {})
         codec = props.get("codec_id", "")
         if t.get("type") == "subtitles" and codec in IMAGE_CODECS:
-            out.append(Track(
-                id=t["id"], codec_id=codec, language=language_code(props),
-                forced=bool(props.get("forced_track")),
-                hearing_impaired=bool(props.get("flag_hearing_impaired")),
-                name=props.get("track_name") or "",
-            ))
+            out.append(
+                Track(
+                    id=t["id"],
+                    codec_id=codec,
+                    language=language_code(props),
+                    forced=bool(props.get("forced_track")),
+                    hearing_impaired=bool(props.get("flag_hearing_impaired")),
+                    name=props.get("track_name") or "",
+                )
+            )
     return out
 
 
@@ -194,10 +241,17 @@ def plan_names(plan: Plan, dest_dir: Path, untagged_language: str) -> None:
         if ext is None:
             plan.unextractable.append(track)
             continue
-        flags = (["forced"] if track.forced else []) + (["sdh"] if track.hearing_impaired else [])
-        base = subtitle_name(stem, track.language, flags, ext, untagged_language)[: -len(ext) - 1]
-        options = [c for c in (base, f"{base}.track{track.id}")
-                   if not any(n in claimed for n in _file_names(c, ext))]
+        flags = (["forced"] if track.forced else []) + (
+            ["sdh"] if track.hearing_impaired else []
+        )
+        base = subtitle_name(stem, track.language, flags, ext, untagged_language)[
+            : -len(ext) - 1
+        ]
+        options = [
+            c
+            for c in (base, f"{base}.track{track.id}")
+            if not any(n in claimed for n in _file_names(c, ext))
+        ]
         claimed.update(_file_names(options[0], ext))
         plan.candidates[track.id] = [dest_dir / f"{c}.{ext}" for c in options]
 
@@ -225,17 +279,23 @@ def extract(plan: Plan, timeout: int) -> dict[int, str]:
 
         def out(track_id: int) -> Path:
             # VobSub: mkvextract writes <name>.idx and <name>.sub when given <name>.sub
-            return tmpdir / f"{track_id}.{'sub' if _is_vobsub(plan, track_id) else 'sup'}"
+            return (
+                tmpdir / f"{track_id}.{'sub' if _is_vobsub(plan, track_id) else 'sup'}"
+            )
 
         ids = list(plan.candidates)
         # One pass over the file for all tracks; one call per track only if the
         # combined call fails, to find out which track is the problem.
-        proc = run_tool([MKVEXTRACT, str(plan.mkv), "tracks"] + [f"{i}:{out(i)}" for i in ids],
-                        timeout=timeout)
+        proc = run_tool(
+            [MKVEXTRACT, str(plan.mkv), "tracks"] + [f"{i}:{out(i)}" for i in ids],
+            timeout=timeout,
+        )
         if proc.returncode not in (0, 1):
             for i in ids:
-                one = run_tool([MKVEXTRACT, str(plan.mkv), "tracks", f"{i}:{out(i)}"],
-                               timeout=timeout)
+                one = run_tool(
+                    [MKVEXTRACT, str(plan.mkv), "tracks", f"{i}:{out(i)}"],
+                    timeout=timeout,
+                )
                 if one.returncode not in (0, 1):
                     failures[i] = _last_line(one) or "mkvextract failed"
         for i in ids:
@@ -325,18 +385,29 @@ def remux(mkv: Path, remove_ids: list[int], timeout: int) -> Path:
     if tmp.exists():
         tmp.unlink()
     ids = ",".join(str(i) for i in remove_ids)
-    proc = run_tool([MKVMERGE, "-q", "-o", str(tmp), "--subtitle-tracks", f"!{ids}", str(mkv)],
-                    timeout=timeout)
+    proc = run_tool(
+        [MKVMERGE, "-q", "-o", str(tmp), "--subtitle-tracks", f"!{ids}", str(mkv)],
+        timeout=timeout,
+    )
     if proc.returncode not in (0, 1):  # 1 = warnings, file still written
         _rollback([tmp])
-        raise StripError(f"mkvmerge failed: {(proc.stderr or proc.stdout).strip()[-300:]}")
+        raise StripError(
+            f"mkvmerge failed: {(proc.stderr or proc.stdout).strip()[-300:]}"
+        )
     if proc.returncode == 1:
-        log.warning("  mkvmerge warnings: %s", (proc.stdout or proc.stderr).strip()[-300:])
+        log.warning(
+            "  mkvmerge warnings: %s", (proc.stdout or proc.stderr).strip()[-300:]
+        )
     return tmp
 
 
-def verify(original: dict, new: dict, removed: list[int], kept_image_ids: list[int],
-           new_ffprobe: tuple[int, int]) -> Optional[str]:
+def verify(
+    original: dict,
+    new: dict,
+    removed: list[int],
+    kept_image_ids: list[int],
+    new_ffprobe: tuple[int, int],
+) -> Optional[str]:
     """Return a reason if the remuxed file doesn't match expectations, else None."""
     expected = [t for t in original["tracks"] if t["id"] not in removed]
     got = new.get("tracks", [])
@@ -349,8 +420,11 @@ def verify(original: dict, new: dict, removed: list[int], kept_image_ids: list[i
             a, b = want["properties"].get(key), have["properties"].get(key)
             if a != b:
                 return f"track {have['id']} {key} changed ({a!r} → {b!r})"
-    left = [t for t in got if t["type"] == "subtitles"
-            and t["properties"].get("codec_id") in IMAGE_CODECS]
+    left = [
+        t
+        for t in got
+        if t["type"] == "subtitles" and t["properties"].get("codec_id") in IMAGE_CODECS
+    ]
     if len(left) != len(kept_image_ids):
         return f"{len(left)} image subtitle tracks left, expected {len(kept_image_ids)}"
     d_old = original["container"]["properties"].get("duration")
@@ -389,7 +463,9 @@ def swap(tmp: Path, mkv: Path) -> None:
 # --------------------------------------------------------------------------- one file
 
 
-def inspect(mkv: Path, root: Path, location: str, untagged_language: str) -> Optional[Plan]:
+def inspect(
+    mkv: Path, root: Path, location: str, untagged_language: str
+) -> Optional[Plan]:
     """Plan for one MKV, or None if it has no image subtitle tracks."""
     info = identify(mkv)
     tracks = image_tracks(info)
@@ -404,7 +480,10 @@ def free_space_ok(mkv: Path) -> tuple[bool, str]:
     size = mkv.stat().st_size
     need = size + max(GIB, size // 20)
     free = shutil.disk_usage(mkv.parent).free
-    return free >= need, f"needs {need / GIB:.1f} GiB free, {free / GIB:.1f} GiB available"
+    return (
+        free >= need,
+        f"needs {need / GIB:.1f} GiB free, {free / GIB:.1f} GiB available",
+    )
 
 
 def ensure_archive_marker(root: Path) -> None:
@@ -415,23 +494,36 @@ def ensure_archive_marker(root: Path) -> None:
         marker.touch()
 
 
-def strip(plan: Plan, timeout: int, before_swap: Optional[Callable[[], bool]] = None) -> Result:
+def strip(
+    plan: Plan, timeout: int, before_swap: Optional[Callable[[], bool]] = None
+) -> Result:
     """Save, remux, verify, swap. Any failure leaves the original untouched."""
     mkv = plan.mkv
     for t in plan.unextractable:
         log.warning("  keeping %s: mkvextract can't save this format", t.describe())
 
     tracks_seen, attachments_seen = ffprobe_counts(mkv)
-    if (tracks_seen, attachments_seen) != (len(plan.info["tracks"]),
-                                           len(plan.info.get("attachments", []))):
-        return Result("skipped", kept=len(plan.tracks), detail=(
-            f"mkvmerge sees {len(plan.info['tracks'])} tracks but ffprobe sees {tracks_seen}; "
-            "a remux could lose tracks"))
+    if (tracks_seen, attachments_seen) != (
+        len(plan.info["tracks"]),
+        len(plan.info.get("attachments", [])),
+    ):
+        return Result(
+            "skipped",
+            kept=len(plan.tracks),
+            detail=(
+                f"mkvmerge sees {len(plan.info['tracks'])} tracks but ffprobe sees {tracks_seen}; "
+                "a remux could lose tracks"
+            ),
+        )
 
     failures = extract(plan, timeout)
     for track in plan.tracks:
         if track.id in failures:
-            log.warning("  keeping %s: could not save it (%s)", track.describe(), failures[track.id])
+            log.warning(
+                "  keeping %s: could not save it (%s)",
+                track.describe(),
+                failures[track.id],
+            )
     removed = plan.to_remove
     for track in removed:
         log.info("  saved %s → %s", track.describe(), shown(plan.saved[track.id]))
@@ -441,8 +533,13 @@ def strip(plan: Plan, timeout: int, before_swap: Optional[Callable[[], bool]] = 
     tmp = remux(mkv, [t.id for t in removed], timeout)
     try:
         new_info = identify(tmp)
-        reason = verify(plan.info, new_info, [t.id for t in removed],
-                        [t.id for t in plan.kept], ffprobe_counts(tmp))
+        reason = verify(
+            plan.info,
+            new_info,
+            [t.id for t in removed],
+            [t.id for t in plan.kept],
+            ffprobe_counts(tmp),
+        )
         if reason:
             raise StripError(f"remuxed file failed checks: {reason}")
         if before_swap is not None and not before_swap():
@@ -458,5 +555,5 @@ def shown(target: Path) -> str:
     """'.bellyfin-subs/Show/S01/x.sup' style path for logs, or just the name."""
     parts = target.parts
     if ARCHIVE_DIR in parts:
-        return str(Path(*parts[parts.index(ARCHIVE_DIR):]))
+        return str(Path(*parts[parts.index(ARCHIVE_DIR) :]))
     return target.name

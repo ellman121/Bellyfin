@@ -34,12 +34,23 @@ LINES = [
 
 
 def sh(*cmd):
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(
+        cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    )
 
 
 def duration(path):
     out = subprocess.check_output(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)]
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "csv=p=0",
+            str(path),
+        ]
     )
     return float(out)
 
@@ -59,9 +70,14 @@ def first_start(srt_text):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--shift", type=float, default=3.0, help="seconds the subs appear too early")
-    ap.add_argument("--messy", action="store_true",
-                    help="use untidy names, then check they were tidied")
+    ap.add_argument(
+        "--shift", type=float, default=3.0, help="seconds the subs appear too early"
+    )
+    ap.add_argument(
+        "--messy",
+        action="store_true",
+        help="use untidy names, then check they were tidied",
+    )
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -72,7 +88,17 @@ def main():
         concat = tmp / "concat.txt"
         with concat.open("w") as c:
             silence = tmp / "lead.wav"
-            sh("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", str(t), silence)
+            sh(
+                "ffmpeg",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=16000:cl=mono",
+                "-t",
+                str(t),
+                silence,
+            )
             c.write(f"file '{silence}'\n")
             for i, line in enumerate(LINES):
                 wav = tmp / f"l{i}.wav"
@@ -83,33 +109,91 @@ def main():
                 cues.append((t, t + d, line))
                 gap = 1.5 + (i % 4) * 0.9  # uneven gaps make the alignment unambiguous
                 pad = tmp / f"g{i}.wav"
-                sh("ffmpeg", "-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", str(gap), pad)
+                sh(
+                    "ffmpeg",
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "anullsrc=r=16000:cl=mono",
+                    "-t",
+                    str(gap),
+                    pad,
+                )
                 c.write(f"file '{wav16}'\nfile '{pad}'\n")
                 t += d + gap
         audio = tmp / "audio.wav"
-        sh("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat, "-c", "copy", audio)
-        video = media / ("Test Film [2026]dvdrip.mp4" if args.messy else "Test Film (2026).mp4")
-        sh("ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=black:s=320x180:d={t}:r=10",
-           "-i", audio, "-shortest", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", video)
+        sh(
+            "ffmpeg",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            concat,
+            "-c",
+            "copy",
+            audio,
+        )
+        video = media / (
+            "Test Film [2026]dvdrip.mp4" if args.messy else "Test Film (2026).mp4"
+        )
+        sh(
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=black:s=320x180:d={t}:r=10",
+            "-i",
+            audio,
+            "-shortest",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            video,
+        )
 
-        srt = media / ("Test Film[2026][Subs][English].srt" if args.messy else "Test Film (2026).en.srt")
-        srt.write_text("".join(
-            f"{i}\n{ts(a - args.shift)} --> {ts(b - args.shift)}\n{text}\n\n"
-            for i, (a, b, text) in enumerate(cues, 1)
-        ))
+        srt = media / (
+            "Test Film[2026][Subs][English].srt"
+            if args.messy
+            else "Test Film (2026).en.srt"
+        )
+        srt.write_text(
+            "".join(
+                f"{i}\n{ts(a - args.shift)} --> {ts(b - args.shift)}\n{text}\n\n"
+                for i, (a, b, text) in enumerate(cues, 1)
+            )
+        )
         early = first_start(srt.read_text())
 
         options = tmp / "options.json"
-        options.write_text(json.dumps({
-            "schedule": {"times": [], "run_on_start": True, "dry_run": False},
-            "library": {"media_paths": [str(tmp / "media")]},
-            "file_renaming": {"enabled": args.messy},
-        }))
-        env = dict(os.environ, BELLYFIN_OPTIONS_FILE=str(options), BELLYFIN_STATE_FILE=str(tmp / "state.json"),
-                   BELLYFIN_UNDO_FILE=str(tmp / "config" / "undo-renames.sh"),
-                   BELLYFIN_HISTORY_FILE=str(tmp / "config" / "run-history.log"))
-        run = subprocess.run([sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
-                             env=env, capture_output=True, text=True)
+        options.write_text(
+            json.dumps(
+                {
+                    "schedule": {"times": [], "run_on_start": True, "dry_run": False},
+                    "library": {"media_paths": [str(tmp / "media")]},
+                    "file_renaming": {"enabled": args.messy},
+                }
+            )
+        )
+        env = dict(
+            os.environ,
+            BELLYFIN_OPTIONS_FILE=str(options),
+            BELLYFIN_STATE_FILE=str(tmp / "state.json"),
+            BELLYFIN_UNDO_FILE=str(tmp / "config" / "undo-renames.sh"),
+            BELLYFIN_HISTORY_FILE=str(tmp / "config" / "run-history.log"),
+        )
+        run = subprocess.run(
+            [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
         print(run.stdout + run.stderr)
 
         if args.messy:
@@ -119,19 +203,28 @@ def main():
             print((tmp / "config" / "undo-renames.sh").read_text())
         fixed = first_start(srt.read_text())
         moved = fixed - early
-        print(f"first cue: {early:.2f}s -> {fixed:.2f}s (moved {moved:+.2f}s, expected {args.shift:+.2f}s, "
-              f"true start {cues[0][0]:.2f}s)")
+        print(
+            f"first cue: {early:.2f}s -> {fixed:.2f}s (moved {moved:+.2f}s, expected {args.shift:+.2f}s, "
+            f"true start {cues[0][0]:.2f}s)"
+        )
         backup = media / (srt.name + ".orig")
         if args.shift:
             assert backup.is_file(), "backup missing"
         else:
             assert not backup.exists(), "in-sync file should be left alone"
-        assert abs(moved - args.shift) < 0.25, "subtitle was not shifted by the expected amount"
+        assert (
+            abs(moved - args.shift) < 0.25
+        ), "subtitle was not shifted by the expected amount"
 
-        rerun = subprocess.run([sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
-                               env=env, capture_output=True, text=True)
-        assert "1 subtitles already handled" in rerun.stdout + rerun.stderr, \
-            "second run should skip the synced file"
+        rerun = subprocess.run(
+            [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert (
+            "1 subtitles already handled" in rerun.stdout + rerun.stderr
+        ), "second run should skip the synced file"
         print((tmp / "config" / "run-history.log").read_text())
         print("E2E OK")
 
