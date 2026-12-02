@@ -1,0 +1,88 @@
+configuration:
+  schedule:
+    name: Schedule
+    description: When Bellyfin runs. Each run goes through every enabled feature below, folder by folder.
+    fields:
+      times:
+        name: Daily run times
+        description: Local times (HH:MM) to start a run every day, e.g. 03:30. Leave empty to run only when the app starts.
+      run_on_start:
+        name: Run when the app starts
+        description: Also start a run right away whenever the app starts or restarts. Restart the app to run now.
+      dry_run:
+        name: Dry run
+        description: Every feature only logs what it would change; no files are touched. Quick, because subtitles aren't analysed. On by default; turn off once the log looks right.
+      max_runtime_minutes:
+        name: Maximum run time (minutes)
+        description: Stop starting new work after this long; the next run continues where this one stopped. 0 means no limit.
+  library:
+    name: Library
+    description: Which files Bellyfin works on. Shared by all features.
+    fields:
+      media_paths:
+        name: Media paths
+        description: Folders to scan recursively, as seen by the app (your media folder is /media). Folders with a .ignore file are skipped, as in Jellyfin.
+      video_extensions:
+        name: Video extensions
+        description: File extensions treated as video. Earlier entries win if two videos share a name.
+      subtitle_extensions:
+        name: Subtitle extensions
+        description: External text subtitle extensions to rename and sync.
+      exclude:
+        name: Exclude patterns
+        description: Shell-style patterns matched against full file paths, e.g. "*/Anime/*". Matching files are left alone.
+      fuzzy_matching:
+        name: Fuzzy subtitle matching
+        description: Pair a subtitle whose name doesn't start with a video's name with the folder's only video, or with the one whose distinctive words it shares.
+      untagged_language:
+        name: Untagged language
+        description: Subtitles in this language get no language tag (Title.srt); others get one (Title.ja.srt). ISO 639-1 code.
+  file_renaming:
+    name: File renaming
+    description: Tidies names to "Title (Year).ext" and renames subtitles, posters and other sidecar files to match. Every rename is recorded in undo-renames.sh.
+    fields:
+      enabled:
+        name: Enabled
+        description: Rename files on each run.
+  subtitle_sync:
+    name: Subtitle sync
+    description: Aligns external text subtitles to the speech in the video with ffsubsync.
+    fields:
+      enabled:
+        name: Enabled
+        description: Check and align subtitles on each run.
+      min_offset_seconds:
+        name: Minimum offset (seconds)
+        description: Offsets smaller than this count as in sync; the file is left alone.
+      max_offset_seconds:
+        name: Maximum offset (seconds)
+        description: Largest shift to search for. Alignments beyond it are rejected as unreliable.
+      keep_backups:
+        name: Keep backups
+        description: Save the original as <name>.srt.orig before rewriting it.
+      retry_failed:
+        name: Retry failed
+        description: Retry subtitles that failed or had an unreliable alignment, even if nothing changed.
+      timeout_minutes:
+        name: Per-file timeout (minutes)
+        description: Give up on a single subtitle after this long.
+      extra_args:
+        name: Extra ffsubsync arguments
+        description: Appended to every ffsubsync call, e.g. "--gss".
+  image_subtitles:
+    name: Image subtitle removal
+    description: Removes image-based subtitle tracks (PGS, VobSub) from MKV files, which otherwise make Jellyfin burn them into the picture and transcode. Each track is saved to a file first; the MKV is only replaced after the new file passes checks.
+    fields:
+      enabled:
+        name: Enabled
+        description: Remove image subtitle tracks on each run. Off by default.
+      location:
+        name: Where to save the tracks
+        description: "archive: a .bellyfin-subs folder in each media path that Jellyfin ignores (recommended). next_to_video: beside the video, where Jellyfin offers them again, so picking one still causes a transcode."
+  advanced:
+    name: Advanced
+    description: Troubleshooting.
+    fields:
+      log_level:
+        name: Log level
+        description: How much detail to write to the app log.
