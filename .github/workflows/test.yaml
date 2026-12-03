@@ -17,11 +17,24 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version-file: .python-version
-      - name: Install tools
+          # Reuses pip downloads and locally built wheels until a pin changes.
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            bellyfin/requirements.txt
+      # The runner image goes into the apt cache key: a new image starts a fresh
+      # cache, so restored files never need a library the image no longer has.
+      - name: Export runner image version
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg mkvtoolnix espeak-ng
-          pip install -r requirements-dev.txt
+          echo "ImageOS=${ImageOS}" >> "$GITHUB_ENV"
+          echo "ImageVersion=${ImageVersion}" >> "$GITHUB_ENV"
+      - name: Install tools (cached)
+        uses: awalsh128/cache-apt-pkgs-action@54581a8d1a80cd2e5c3a14980b06d1d12531a9a0 # v2.0.1
+        with:
+          packages: ffmpeg mkvtoolnix espeak-ng
+          version: 1-${{ env.ImageOS }}-${{ env.ImageVersion }} # bump 1 to rebuild
+      - name: Install Python packages
+        run: pip install -r requirements-dev.txt
       - name: Lint and format
         run: make lint
       - name: Type check
