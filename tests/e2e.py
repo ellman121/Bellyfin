@@ -11,12 +11,24 @@ import argparse
 import json
 import os
 import re
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Tools this test runs, and how to install each.
+TOOLS = {
+    "ffmpeg": "brew install ffmpeg  /  apt install ffmpeg",
+    "ffprobe": "brew install ffmpeg  /  apt install ffmpeg",
+    "espeak-ng": "brew install espeak-ng  /  apt install espeak-ng",
+    "ffsubsync": "pip install -r requirements-dev.txt",
+}
+STEP_TIMEOUT = 120  # seconds; each step to build the video takes under a second
+BELLYFIN_TIMEOUT = 600  # seconds; a run on the short test video takes under a minute
 LINES = [
     "The tractor stood quietly in the morning fog.",
     "Nobody knew where the old farmer had gone.",
@@ -39,15 +51,51 @@ def check(ok, message):
         sys.exit(f"E2E FAILED: {message}")
 
 
+def check_tools():
+    """Exit with one line per missing tool, before any work starts."""
+    missing = [
+        f"  - {tool} not found; install it with: {how}"
+        for tool, how in TOOLS.items()
+        if shutil.which(tool) is None
+    ]
+    if missing:
+        sys.exit("E2E can't run:\n" + "\n".join(missing))
+
+
+def progress(message):
+    print(message, flush=True)
+
+
 def sh(*cmd):
-    subprocess.run(
-        cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+    """Run one step to build the test video; exit clearly if it fails or hangs."""
+    args = [str(c) for c in cmd]
+    return_output = args[0] == "ffprobe"
+    try:
+        proc = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if return_output else subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=STEP_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        sys.exit(
+            f"E2E FAILED: this step ran over {STEP_TIMEOUT} s and was stopped:\n"
+            f"  {shlex.join(args)}"
+        )
+    check(
+        proc.returncode == 0,
+        f"this step exited with {proc.returncode}:\n  {shlex.join(args)}\n"
+        + proc.stderr.strip()[-1000:],
     )
+    return proc.stdout
 
 
 def duration(path):
-    out = subprocess.check_output(
-        [
+    return float(
+        sh(
             "ffprobe",
             "-v",
             "error",
@@ -55,10 +103,28 @@ def duration(path):
             "format=duration",
             "-of",
             "csv=p=0",
-            str(path),
-        ]
+            path,
+        )
     )
-    return float(out)
+
+
+def run_bellyfin(env):
+    """Run the app once, as a start with "run on start" does; returns its log."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=BELLYFIN_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        sys.exit(f"E2E FAILED: bellyfin.py ran over {BELLYFIN_TIMEOUT} s")
+    log = proc.stdout + proc.stderr
+    check(proc.returncode == 0, f"bellyfin.py exited with {proc.returncode}:\n{log}")
+    return log
 
 
 def ts(t):
@@ -87,11 +153,14 @@ def main():
         help="use untidy names, then check they were tidied",
     )
     args = ap.parse_args()
+    check_tools()
+    started = time.monotonic()
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         media = tmp / "media" / "Test Film (2026)"
         media.mkdir(parents=True)
+        progress(f"Building a test video with {len(LINES)} spoken lines…")
         cues, t = [], 8.0  # speech starts at 8 s
         concat = tmp / "concat.txt"
         with concat.open("w") as c:
@@ -161,6 +230,10 @@ def main():
             "libx264",
             "-preset",
             "ultrafast",
+            # 48 kHz: ffmpeg 9.1's AAC encoder never finishes 16 kHz audio that
+            # starts with silence, as this does.
+            "-ar",
+            "48000",
             "-c:a",
             "aac",
             video,
@@ -196,14 +269,8 @@ def main():
             BELLYFIN_UNDO_FILE=str(tmp / "config" / "undo-renames.sh"),
             BELLYFIN_HISTORY_FILE=str(tmp / "config" / "run-history.log"),
         )
-        first = subprocess.run(
-            [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,  # the checks below report what went wrong
-        )
-        print(first.stdout + first.stderr)
+        progress("Running Bellyfin…")
+        print(run_bellyfin(env))
 
         if args.messy:
             check((media / "Test Film (2026).mp4").is_file(), "video was not renamed")
@@ -226,19 +293,13 @@ def main():
             "subtitle was not shifted by the expected amount",
         )
 
-        rerun = subprocess.run(
-            [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        progress("Running Bellyfin again (it should skip the file it synced)…")
         check(
-            "1 subtitles already handled" in rerun.stdout + rerun.stderr,
+            "1 subtitles already handled" in run_bellyfin(env),
             "second run should skip the synced file",
         )
         print((tmp / "config" / "run-history.log").read_text())
-        print("E2E OK")
+        print(f"E2E OK in {time.monotonic() - started:.0f} s")
 
 
 if __name__ == "__main__":

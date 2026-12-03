@@ -16,6 +16,9 @@
   (they're everyday English words, like `no` and `hi`); `ita`/`italian` and
   `heb`/`hebrew` still are.
 - Files that couldn't be renamed are counted in the run summary.
+- **Clearer startup errors**: every missing tool is listed with the feature
+  that needs it (ffmpeg, which subtitle sync needs, is now checked too), and an
+  older Python gets a clear message instead of a crash.
 
 ## 0.4.0
 

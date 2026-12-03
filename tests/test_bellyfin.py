@@ -389,6 +389,38 @@ class OptionsTest(unittest.TestCase):
         )
 
 
+class StartupTest(unittest.TestCase):
+    def missing(self, **options):
+        with mock.patch.object(bellyfin.shutil, "which", return_value=None):
+            return bellyfin.missing_tools(dict(bellyfin.DEFAULTS, **options))
+
+    def test_missing_tools_name_the_feature_that_needs_them(self):
+        self.assertEqual(
+            self.missing(sync_subtitles=True, strip_image_subtitles=True),
+            [
+                "ffsubsync not found; Subtitle sync needs it",
+                (
+                    "ffmpeg not found; Subtitle sync (ffsubsync reads audio with it) "
+                    "needs it"
+                ),
+                "mkvmerge not found; Image subtitle removal needs it",
+                "mkvextract not found; Image subtitle removal needs it",
+                "ffprobe not found; Image subtitle removal needs it",
+            ],
+        )
+
+    def test_only_enabled_features_are_checked(self):
+        self.assertEqual(
+            self.missing(sync_subtitles=False, strip_image_subtitles=False), []
+        )
+        with_ffmpeg_path = self.missing(
+            strip_image_subtitles=False, extra_args="--ffmpeg-path /opt/ffmpeg"
+        )
+        self.assertEqual(
+            with_ffmpeg_path, ["ffsubsync not found; Subtitle sync needs it"]
+        )
+
+
 class NamingTest(unittest.TestCase):
     def test_everyday_words_are_not_language_tags(self):
         for word in ("no", "hi", "it", "he"):

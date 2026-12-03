@@ -16,6 +16,16 @@ dry_run switch makes every feature only log what it would do.
 
 from __future__ import annotations
 
+import sys
+
+# Checked before the other imports, some of which need newer Python features.
+# (ruff assumes 3.12 already; this is for running the app on an older Python.)
+if sys.version_info < (3, 12):  # noqa: UP036
+    sys.exit(
+        "Bellyfin can't start: it needs Python 3.12 or newer, "
+        f"but this is Python {sys.version.split()[0]}."
+    )
+
 import json
 import logging
 import os
@@ -24,7 +34,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from collections import Counter, defaultdict
@@ -1123,6 +1132,26 @@ class Run:
 # --------------------------------------------------------------------------- main loop
 
 
+def missing_tools(options: dict[str, Any]) -> list[str]:
+    """One line per external tool an enabled feature needs but can't find."""
+    needed: list[tuple[str, str]] = []
+    if options["sync_subtitles"]:
+        needed.append((FFSUBSYNC, "Subtitle sync"))
+        # ffsubsync reads the audio with ffmpeg, from PATH unless told otherwise.
+        if "--ffmpeg-path" not in (options.get("extra_args") or ""):
+            needed.append(("ffmpeg", "Subtitle sync (ffsubsync reads audio with it)"))
+    if options["strip_image_subtitles"]:
+        needed += [
+            (tool, "Image subtitle removal")
+            for tool in (strip.MKVMERGE, strip.MKVEXTRACT, strip.FFPROBE)
+        ]
+    return [
+        f"{tool} not found; {feature} needs it"
+        for tool, feature in needed
+        if shutil.which(tool) is None
+    ]
+
+
 def run_safely(options: dict[str, Any]) -> None:
     """One run; an unexpected error ends that run, not the app."""
     try:
@@ -1168,18 +1197,13 @@ def main() -> int:
     logging.getLogger().setLevel(level or logging.INFO)
     signal.signal(signal.SIGTERM, tools.request_stop)
     signal.signal(signal.SIGINT, tools.request_stop)
-    missing = [
-        tool
-        for tool, needed in (
-            (FFSUBSYNC, options["sync_subtitles"]),
-            (strip.MKVMERGE, options["strip_image_subtitles"]),
-            (strip.MKVEXTRACT, options["strip_image_subtitles"]),
-            (strip.FFPROBE, options["strip_image_subtitles"]),
+    problems = missing_tools(options)
+    if problems:
+        log.error(
+            "Bellyfin can't start:\n%s\nInstall what's missing, or turn off the "
+            "features that need it in the app's settings.",
+            "\n".join(f"  - {p}" for p in problems),
         )
-        if needed and shutil.which(tool) is None and not Path(tool).is_file()
-    ]
-    if missing:
-        log.error("Required tool(s) not found: %s", ", ".join(missing))
         return 1
     times = options["schedule_times"]
     log.info(
