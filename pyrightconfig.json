@@ -1,0 +1,5 @@
+{
+  "include": ["bellyfin", "tests"],
+  "extraPaths": ["bellyfin", "tests"],
+  "pythonVersion": "3.12"
+}

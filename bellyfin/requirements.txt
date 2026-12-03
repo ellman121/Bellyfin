@@ -1,0 +1,3 @@
+# Python packages the app needs at runtime, installed into the image by the
+# Dockerfile. requirements-dev.txt at the repo root includes this file.
+ffsubsync==0.5.1

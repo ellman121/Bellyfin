@@ -74,7 +74,7 @@ schema:
     exclude:
       - str
     fuzzy_matching: bool
-    untagged_language: str
+    untagged_language: match(^[A-Za-z]{2,3}$)
   file_renaming:
     enabled: bool
   subtitle_sync:

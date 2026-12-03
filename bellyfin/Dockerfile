@@ -5,7 +5,6 @@ FROM python:3.12-slim-bookworm
 
 ARG BUILD_ARCH
 ARG BUILD_VERSION
-ARG FFSUBSYNC_VERSION=0.5.1
 
 LABEL \
     io.hass.type="addon" \
@@ -21,10 +20,11 @@ RUN apt-get update \
 
 # auditok (a pure-Python dependency) is only published as a source package,
 # so pip builds it locally; no compiler is needed for that.
-RUN pip install --no-cache-dir "ffsubsync==${FFSUBSYNC_VERSION}"
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 ENV BELLYFIN_VERSION="${BUILD_VERSION}"
 
-COPY bellyfin.py naming.py strip.py /app/
+COPY bellyfin.py naming.py strip.py tools.py /app/
 
 CMD ["python3", "-u", "/app/bellyfin.py"]

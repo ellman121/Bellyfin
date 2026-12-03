@@ -1,0 +1,9 @@
+# Lint and format settings. CI runs `ruff check .` and `ruff format --check .`.
+line-length = 88
+target-version = "py312"
+src = ["bellyfin", "tests"]  # first-party imports, for import sorting
+
+[lint]
+# Defaults (pyflakes and pycodestyle errors), plus import sorting (I),
+# pyupgrade (UP) and bugbear (B).
+extend-select = ["I", "UP", "B"]

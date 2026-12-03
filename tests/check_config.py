@@ -3,7 +3,6 @@
 schema), translations/en.yaml and bellyfin.py, and that the release metadata
 points at the same repository. Exits non-zero on any mismatch."""
 
-import importlib.util
 import sys
 from pathlib import Path
 
@@ -12,10 +11,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "bellyfin"
 sys.path.insert(0, str(APP))
-spec = importlib.util.spec_from_file_location("bellyfin", APP / "bellyfin.py")
-bellyfin = importlib.util.module_from_spec(spec)
-sys.modules["bellyfin"] = bellyfin
-spec.loader.exec_module(bellyfin)
+import bellyfin  # after sys.path setup
 
 config = yaml.safe_load((APP / "config.yaml").read_text())
 fields = yaml.safe_load((APP / "translations" / "en.yaml").read_text())["configuration"]
@@ -32,7 +28,9 @@ for key, (section, name) in bellyfin.OPTION_SECTIONS.items():
     if name not in fields.get(section, {}).get("fields", {}):
         errors.append(f"{section}.{name}: missing from translations")
 count = sum(len(v) for v in config["options"].values())
-if count != len(bellyfin.OPTION_SECTIONS) or set(bellyfin.DEFAULTS) != set(bellyfin.OPTION_SECTIONS):
+if count != len(bellyfin.OPTION_SECTIONS) or set(bellyfin.DEFAULTS) != set(
+    bellyfin.OPTION_SECTIONS
+):
     errors.append("options, OPTION_SECTIONS and DEFAULTS don't list the same settings")
 if config["url"].rstrip("/").lower() != repo["url"].rstrip("/").lower():
     errors.append("config.yaml url and repository.yaml url differ")
