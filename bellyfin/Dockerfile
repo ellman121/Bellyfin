@@ -25,6 +25,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt
 
 ENV BELLYFIN_VERSION="${BUILD_VERSION}"
 
-COPY bellyfin.py naming.py strip.py tools.py /app/
+# Every module of the app (tests live outside this folder).
+COPY *.py /app/
 
 CMD ["python3", "-u", "/app/bellyfin.py"]

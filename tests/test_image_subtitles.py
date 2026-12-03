@@ -1,4 +1,4 @@
-"""Tests for image subtitle removal.
+"""Tests for image subtitle removal (image_subtitles.py).
 
 Pure-logic tests always run. Tests marked "real" build tiny MKV files and use
 the real mkvmerge/mkvextract/ffprobe/ffmpeg; they're skipped if those are missing.
@@ -17,8 +17,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bellyfin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import bellyfin  # after sys.path setup
-import strip
+import image_subtitles
+import library  # after sys.path setup
 import tools
 from fixtures import (
     LibraryCase,
@@ -60,14 +60,17 @@ def info_with(*subs, duration=5_000_000_000, chapters=0, attachments=0):
 class LogicTest(unittest.TestCase):
     def test_language_codes(self):
         self.assertEqual(
-            strip.language_code({"language": "jpn", "language_ietf": "ja"}), "ja"
+            image_subtitles.language_code({"language": "jpn", "language_ietf": "ja"}),
+            "ja",
         )
-        self.assertEqual(strip.language_code({"language": "ger"}), "de")
-        self.assertEqual(strip.language_code({"language_ietf": "zh-Hans"}), "zh")
+        self.assertEqual(image_subtitles.language_code({"language": "ger"}), "de")
+        self.assertEqual(
+            image_subtitles.language_code({"language_ietf": "zh-Hans"}), "zh"
+        )
         self.assertIsNone(
-            strip.language_code({"language": "und", "language_ietf": "und"})
+            image_subtitles.language_code({"language": "und", "language_ietf": "und"})
         )
-        self.assertIsNone(strip.language_code({}))
+        self.assertIsNone(image_subtitles.language_code({}))
 
     def test_names_flags_clashes_and_unextractable(self):
         info = info_with(
@@ -78,8 +81,10 @@ class LogicTest(unittest.TestCase):
             ("S_TEXT/UTF8", {"language": "eng"}),
             ("S_HDMV/PGS", {"language": "und"}),
         )
-        plan = strip.Plan(Path("/m/Film (2010).mkv"), info, strip.image_tracks(info))
-        strip.plan_names(plan, Path("/m/arch"), "en")
+        plan = image_subtitles.Plan(
+            Path("/m/Film (2010).mkv"), info, image_subtitles.image_tracks(info)
+        )
+        image_subtitles.plan_names(plan, Path("/m/arch"), "en")
         names = {i: [p.name for p in c] for i, c in plan.candidates.items()}
         self.assertEqual(names[2], ["Film (2010).sup", "Film (2010).track2.sup"])
         self.assertEqual(names[3][0], "Film (2010).ja.forced.sup")
@@ -99,28 +104,34 @@ class LogicTest(unittest.TestCase):
         good = info_with(
             ("S_TEXT/UTF8", {"language": "eng", "default_track": True}), chapters=4
         )
-        ok = strip.verify(orig, good, [2], [], (3, 0))
+        ok = image_subtitles.verify(orig, good, [2], [], (3, 0))
         self.assertIsNone(ok)
         flag_lost = info_with(("S_TEXT/UTF8", {"language": "eng"}), chapters=4)
         self.assertIn(
-            "default_track", strip.verify(orig, flag_lost, [2], [], (3, 0)) or ""
+            "default_track",
+            image_subtitles.verify(orig, flag_lost, [2], [], (3, 0)) or "",
         )
         short = info_with(
             ("S_TEXT/UTF8", {"language": "eng", "default_track": True}),
             chapters=4,
             duration=3_000_000_000,
         )
-        self.assertIn("duration", strip.verify(orig, short, [2], [], (3, 0)) or "")
+        self.assertIn(
+            "duration", image_subtitles.verify(orig, short, [2], [], (3, 0)) or ""
+        )
         no_chapters = info_with(
             ("S_TEXT/UTF8", {"language": "eng", "default_track": True})
         )
         self.assertIn(
-            "chapters", strip.verify(orig, no_chapters, [2], [], (3, 0)) or ""
+            "chapters", image_subtitles.verify(orig, no_chapters, [2], [], (3, 0)) or ""
         )
-        self.assertIn("ffprobe", strip.verify(orig, good, [2], [], (2, 0)) or "")
+        self.assertIn(
+            "ffprobe", image_subtitles.verify(orig, good, [2], [], (2, 0)) or ""
+        )
         missing = info_with(chapters=4)
         self.assertIn(
-            "expected 3 tracks", strip.verify(orig, missing, [2], [], (2, 0)) or ""
+            "expected 3 tracks",
+            image_subtitles.verify(orig, missing, [2], [], (2, 0)) or "",
         )
 
 
@@ -148,7 +159,7 @@ class Base(LibraryCase):
         return make_mkv(path, self.work / path.stem, subs)
 
     def archive(self, rel="Show/Season 1"):
-        return self.media / strip.ARCHIVE_DIR / rel
+        return self.media / image_subtitles.ARCHIVE_DIR / rel
 
     def codecs(self, mkv):
         return [t["properties"]["codec_id"] for t in tracks(mkv)]
@@ -163,7 +174,7 @@ class StripRunTest(Base):
             counts = self.run_once(dry_run=True)
         self.assertEqual((counts["strip_planned"], counts["tracks_planned"]), (1, 3))
         self.assertEqual(mkv.stat().st_mtime_ns, before.st_mtime_ns)
-        self.assertFalse((self.media / strip.ARCHIVE_DIR).exists())
+        self.assertFalse((self.media / image_subtitles.ARCHIVE_DIR).exists())
         self.assertIn("Show S01E01.ja.forced.sup", "\n".join(logs.output))
 
     def test_strip_archive_and_second_run(self):
@@ -181,7 +192,7 @@ class StripRunTest(Base):
                 "Show S01E01.sup",
             ],
         )
-        marker = self.media / strip.ARCHIVE_DIR / ".ignore"
+        marker = self.media / image_subtitles.ARCHIVE_DIR / ".ignore"
         self.assertTrue(marker.is_file())
         self.assertEqual(
             marker.stat().st_size, 0
@@ -190,7 +201,7 @@ class StripRunTest(Base):
         # second run: state says done, nothing inspected or changed
         mtime = mkv.stat().st_mtime_ns
         with mock.patch.object(
-            strip, "identify", side_effect=AssertionError("inspected")
+            image_subtitles, "identify", side_effect=AssertionError("inspected")
         ):
             counts = self.run_once()
         self.assertEqual(counts["stripped"], 0)
@@ -213,8 +224,10 @@ class StripRunTest(Base):
         stray = self.archive() / "Messy [2010] dvdrip.mkv"
         stray.write_bytes(b"")
         (self.archive() / "Messy [2010] dvdrip.srt").write_text("1\n")
-        found = list(bellyfin.walk(self.media, ["mkv"], ["srt"]))
-        self.assertTrue(all(strip.ARCHIVE_DIR not in f.path.parts for f in found))
+        found = list(library.walk(self.media, ["mkv"], ["srt"]))
+        self.assertTrue(
+            all(image_subtitles.ARCHIVE_DIR not in f.path.parts for f in found)
+        )
         self.run_once(rename_files=True, sync_subtitles=True)
         self.assertTrue(stray.exists())
 
@@ -232,10 +245,10 @@ class StripRunTest(Base):
 
     def test_identical_file_from_interrupted_run_is_reused(self):
         mkv = self.episode(subs=[{"kind": "pgs", "language": "eng"}])
-        info = strip.identify(mkv)
-        plan = strip.Plan(mkv, info, strip.image_tracks(info))
-        strip.plan_names(plan, self.archive(), "en")
-        strip.extract(plan, 60)  # saved, then "crashed" before the remux
+        info = image_subtitles.identify(mkv)
+        plan = image_subtitles.Plan(mkv, info, image_subtitles.image_tracks(info))
+        image_subtitles.plan_names(plan, self.archive(), "en")
+        image_subtitles.extract(plan, 60)  # saved, then "crashed" before the remux
         self.run_once()
         self.assertEqual(
             sorted(p.name for p in self.archive().iterdir()), ["Show S01E01.sup"]
@@ -246,7 +259,9 @@ class StripRunTest(Base):
         mkv = self.episode()
         before = mkv.read_bytes()
         with (
-            mock.patch.object(strip, "verify", return_value="simulated mismatch"),
+            mock.patch.object(
+                image_subtitles, "verify", return_value="simulated mismatch"
+            ),
             self.assertLogs("bellyfin", level="ERROR") as logs,
         ):
             counts = self.run_once()
@@ -267,7 +282,7 @@ class StripRunTest(Base):
         # Recording.mkv has no image track mkvmerge can see, so it's "clean";
         # make sure a file whose counts disagree is never remuxed:
         with (
-            mock.patch.object(strip, "ffprobe_counts", return_value=(99, 0)),
+            mock.patch.object(image_subtitles, "ffprobe_counts", return_value=(99, 0)),
             self.assertLogs("bellyfin", level="WARNING"),
         ):
             counts = self.run_once()
@@ -275,7 +290,7 @@ class StripRunTest(Base):
         self.assertEqual(mkv.read_bytes(), before)
         self.assertIn("S_HDMV/PGS", self.codecs(mkv_with_pgs))
         self.assertEqual(
-            strip.ffprobe_counts(mkv), (2, 0)
+            image_subtitles.ffprobe_counts(mkv), (2, 0)
         )  # ffprobe does see the DVB track
         self.assertEqual(len(tracks(mkv)), 1)  # mkvmerge doesn't
 
@@ -289,7 +304,9 @@ class StripRunTest(Base):
         (self.work / "link.mkv").unlink()
         with (
             mock.patch.object(
-                strip.shutil, "disk_usage", return_value=SimpleNamespace(free=10)
+                image_subtitles.shutil,
+                "disk_usage",
+                return_value=SimpleNamespace(free=10),
             ),
             self.assertLogs("bellyfin", level="WARNING") as logs,
         ):
@@ -306,17 +323,19 @@ class StripRunTest(Base):
         def stop_during_checks(*_args):
             tools.STOP.set()  # as the signal handler would; the checks pass
 
-        with mock.patch.object(strip, "verify", side_effect=stop_during_checks):
+        with mock.patch.object(
+            image_subtitles, "verify", side_effect=stop_during_checks
+        ):
             counts = self.run_once()
         self.assertEqual((counts["stripped"], counts["strip_failed"]), (0, 0))
         self.assertEqual(mkv.read_bytes(), before)
-        self.assertFalse(strip.temp_path(mkv).exists())
+        self.assertFalse(image_subtitles.temp_path(mkv).exists())
 
     def test_leftovers_removed(self):
         mkv = self.episode(subs=[{"kind": "pgs", "language": "eng"}])
-        leftover = strip.temp_path(mkv)
+        leftover = image_subtitles.temp_path(mkv)
         leftover.write_bytes(b"half a remux")
-        stale = self.archive() / (strip.EXTRACT_DIR_PREFIX + "killed")
+        stale = self.archive() / (image_subtitles.EXTRACT_DIR_PREFIX + "killed")
         stale.mkdir(parents=True)
         self.run_once()
         self.assertFalse(leftover.exists())
@@ -327,7 +346,7 @@ class StripRunTest(Base):
         mp4.parent.mkdir()
         mp4.write_bytes(b"not inspected")
         with mock.patch.object(
-            strip, "identify", side_effect=AssertionError("inspected")
+            image_subtitles, "identify", side_effect=AssertionError("inspected")
         ):
             self.run_once()
 

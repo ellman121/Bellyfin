@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 
 import bellyfin
+from options import DEFAULTS
+from renaming import Renaming
 
 TOOLS = ("ffmpeg", "mkvmerge", "mkvextract")
 
@@ -32,15 +34,18 @@ class LibraryCase(unittest.TestCase):
         self.state = self.base / "state.json"
         self.undo_file = self.base / "config" / "undo-renames.sh"
         self.history_file = self.base / "config" / "run-history.log"
-        self.options = dict(
-            bellyfin.DEFAULTS, media_paths=[str(self.media)], dry_run=False
+        self.options = dict(DEFAULTS, media_paths=[str(self.media)], dry_run=False)
+        # The app's features, in the app's order, with the undo script in here.
+        self.features = tuple(
+            Renaming(self.undo_file) if isinstance(f, Renaming) else f
+            for f in bellyfin.FEATURES
         )
 
     def run_once(self, **overrides: Any) -> dict[str, int]:
         return bellyfin.Run(
             dict(self.options, **overrides),
+            self.features,
             state_path=self.state,
-            undo_file=self.undo_file,
             history_file=self.history_file,
         ).execute()
 
