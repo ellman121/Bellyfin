@@ -19,10 +19,12 @@ import os
 import shutil
 import subprocess
 import tempfile
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, NamedTuple
 
+import tools
 from naming import LANGUAGE_ALIASES, subtitle_name
 
 log = logging.getLogger("bellyfin")
@@ -31,10 +33,20 @@ MKVMERGE = os.environ.get("BELLYFIN_MKVMERGE", "mkvmerge")
 MKVEXTRACT = os.environ.get("BELLYFIN_MKVEXTRACT", "mkvextract")
 FFPROBE = os.environ.get("BELLYFIN_FFPROBE", "ffprobe")
 
-# codec id -> extension of the saved file (None: mkvextract can't save it)
-IMAGE_CODECS = {"S_HDMV/PGS": "sup", "S_VOBSUB": "idx", "S_DVBSUB": None}
+
+class ImageCodec(NamedTuple):
+    label: str  # for log lines
+    ext: str | None  # extension of the saved file; None: mkvextract can't save it
+
+
+IMAGE_CODECS = {
+    "S_HDMV/PGS": ImageCodec("PGS", "sup"),
+    "S_VOBSUB": ImageCodec("VobSub", "idx"),
+    "S_DVBSUB": ImageCodec("DVB", None),
+}
 ARCHIVE_DIR = ".bellyfin-subs"
 TMP_MKV_SUFFIX = ".bellyfin-tmp.mkv"
+EXTRACT_DIR_PREFIX = ".bellyfin-extract-"
 GIB = 1024**3
 DURATION_TOLERANCE_NS = 1_000_000_000
 # Track properties that must survive the remux unchanged.
@@ -65,19 +77,12 @@ class StripError(Exception):
 class Track:
     id: int
     codec_id: str
-    language: Optional[str]  # ISO 639-1 where known, None for und
+    language: str | None  # ISO 639-1 where known, None for und
     forced: bool
     hearing_impaired: bool
     name: str
 
-    @property
-    def extractable(self) -> bool:
-        return IMAGE_CODECS.get(self.codec_id) is not None
-
     def describe(self) -> str:
-        kind = {"S_HDMV/PGS": "PGS", "S_VOBSUB": "VobSub", "S_DVBSUB": "DVB"}[
-            self.codec_id
-        ]
         extra = "".join(
             [
                 ", forced" if self.forced else "",
@@ -85,7 +90,8 @@ class Track:
                 f", “{self.name}”" if self.name else "",
             ]
         )
-        return f"track {self.id} {kind} {self.language or 'und'}{extra}"
+        label = IMAGE_CODECS[self.codec_id].label
+        return f"track {self.id} {label} {self.language or 'und'}{extra}"
 
 
 @dataclass
@@ -93,7 +99,7 @@ class Plan:
     """What would happen to one MKV."""
 
     mkv: Path
-    info: dict
+    info: dict[str, Any]
     tracks: list[Track]  # all image tracks
     # track id -> file names to try, in order (.sup, or .idx for a VobSub pair)
     candidates: dict[int, list[Path]] = field(default_factory=dict)
@@ -110,13 +116,13 @@ class Plan:
 
     def preview(self, track_id: int) -> Path:
         """The name extract() will most likely use, for dry-run logs."""
-        options = self.candidates[track_id]
-        return next((c for c in options if not c.exists()), options[0])
+        names = self.candidates[track_id]
+        return next((c for c in names if not c.exists()), names[0])
 
 
 @dataclass
 class Result:
-    status: str  # stripped | clean | kept | skipped | failed
+    status: str  # stripped | kept | skipped
     saved: int = 0
     kept: int = 0
     detail: str = ""
@@ -125,25 +131,8 @@ class Result:
 # --------------------------------------------------------------------------- inspection
 
 
-def run_tool(
-    cmd: list[str], timeout: Optional[int] = None
-) -> subprocess.CompletedProcess:
-    prefix = ["nice", "-n", "19"] if shutil.which("nice") else []
-    if shutil.which("ionice"):
-        prefix += ["ionice", "-c", "3"]
-    log.debug("Running: %s", " ".join(prefix + cmd))
-    return subprocess.run(
-        prefix + cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        errors="replace",
-        timeout=timeout,
-    )
-
-
-def identify(path: Path) -> dict:
-    proc = run_tool([MKVMERGE, "-J", str(path)], timeout=300)
+def identify(path: Path) -> dict[str, Any]:
+    proc = tools.run([MKVMERGE, "-J", str(path)], timeout=300)
     if proc.returncode not in (0, 1):
         raise StripError(
             f"mkvmerge -J failed: {proc.stderr.strip() or proc.stdout.strip()}"
@@ -161,7 +150,7 @@ def identify(path: Path) -> dict:
 def ffprobe_counts(path: Path) -> tuple[int, int]:
     """(tracks, attachments) as ffprobe sees them. ffprobe shows attached cover
     images as video streams, so those count as attachments here."""
-    proc = run_tool(
+    proc = tools.run(
         [
             FFPROBE,
             "-v",
@@ -176,7 +165,10 @@ def ffprobe_counts(path: Path) -> tuple[int, int]:
     )
     if proc.returncode != 0:
         raise StripError(f"ffprobe failed: {proc.stderr.strip()}")
-    streams = json.loads(proc.stdout or "{}").get("streams", [])
+    try:
+        streams = json.loads(proc.stdout or "{}").get("streams", [])
+    except json.JSONDecodeError as exc:
+        raise StripError(f"ffprobe returned no JSON: {exc}") from exc
     attachments = sum(
         1
         for st in streams
@@ -186,7 +178,7 @@ def ffprobe_counts(path: Path) -> tuple[int, int]:
     return len(streams) - attachments, attachments
 
 
-def language_code(props: dict) -> Optional[str]:
+def language_code(props: dict[str, Any]) -> str | None:
     """ISO 639-1 code from a track's language fields, None for und/unknown."""
     for raw in (props.get("language_ietf"), props.get("language")):
         if not raw:
@@ -198,7 +190,7 @@ def language_code(props: dict) -> Optional[str]:
     return None
 
 
-def image_tracks(info: dict) -> list[Track]:
+def image_tracks(info: dict[str, Any]) -> list[Track]:
     out = []
     for t in info.get("tracks", []):
         props = t.get("properties", {})
@@ -237,7 +229,7 @@ def plan_names(plan: Plan, dest_dir: Path, untagged_language: str) -> None:
     stem = plan.mkv.stem
     claimed: set[str] = set()
     for track in plan.tracks:
-        ext = IMAGE_CODECS[track.codec_id]
+        ext = IMAGE_CODECS[track.codec_id].ext
         if ext is None:
             plan.unextractable.append(track)
             continue
@@ -247,13 +239,14 @@ def plan_names(plan: Plan, dest_dir: Path, untagged_language: str) -> None:
         base = subtitle_name(stem, track.language, flags, ext, untagged_language)[
             : -len(ext) - 1
         ]
-        options = [
+        # Never empty: track ids are unique, so no other track claims ".track<id>".
+        bases = [
             c
             for c in (base, f"{base}.track{track.id}")
             if not any(n in claimed for n in _file_names(c, ext))
         ]
-        claimed.update(_file_names(options[0], ext))
-        plan.candidates[track.id] = [dest_dir / f"{c}.{ext}" for c in options]
+        claimed.update(_file_names(bases[0], ext))
+        plan.candidates[track.id] = [dest_dir / f"{c}.{ext}" for c in bases]
 
 
 def _file_names(base: str, ext: str) -> list[str]:
@@ -273,8 +266,10 @@ def extract(plan: Plan, timeout: int) -> dict[int, str]:
         return {}
     dest_dir = next(iter(plan.candidates.values()))[0].parent
     dest_dir.mkdir(parents=True, exist_ok=True)
+    for stale in dest_dir.glob(EXTRACT_DIR_PREFIX + "*"):  # left by a killed run
+        shutil.rmtree(stale, ignore_errors=True)
     failures: dict[int, str] = {}
-    with tempfile.TemporaryDirectory(prefix=".bellyfin-extract-", dir=dest_dir) as tmp:
+    with tempfile.TemporaryDirectory(prefix=EXTRACT_DIR_PREFIX, dir=dest_dir) as tmp:
         tmpdir = Path(tmp)
 
         def out(track_id: int) -> Path:
@@ -286,13 +281,13 @@ def extract(plan: Plan, timeout: int) -> dict[int, str]:
         ids = list(plan.candidates)
         # One pass over the file for all tracks; one call per track only if the
         # combined call fails, to find out which track is the problem.
-        proc = run_tool(
+        proc = tools.run(
             [MKVEXTRACT, str(plan.mkv), "tracks"] + [f"{i}:{out(i)}" for i in ids],
             timeout=timeout,
         )
         if proc.returncode not in (0, 1):
             for i in ids:
-                one = run_tool(
+                one = tools.run(
                     [MKVEXTRACT, str(plan.mkv), "tracks", f"{i}:{out(i)}"],
                     timeout=timeout,
                 )
@@ -318,7 +313,7 @@ def _is_vobsub(plan: Plan, track_id: int) -> bool:
     return plan.candidates[track_id][0].suffix == ".idx"
 
 
-def _last_line(proc: subprocess.CompletedProcess) -> str:
+def _last_line(proc: subprocess.CompletedProcess[str]) -> str:
     lines = (proc.stderr or proc.stdout or "").strip().splitlines()
     return lines[-1] if lines else ""
 
@@ -328,49 +323,65 @@ def _pair(tmp: Path, vobsub: bool) -> list[Path]:
     return [tmp.with_suffix(".idx"), tmp.with_suffix(".sub")] if vobsub else [tmp]
 
 
-def _check_extracted(tmp: Path, vobsub: bool) -> Optional[str]:
+def _check_extracted(tmp: Path, vobsub: bool) -> str | None:
     for f in _pair(tmp, vobsub):
         if not f.is_file() or f.stat().st_size == 0:
             return f"no output ({f.suffix} file missing or empty)"
-    if not vobsub and tmp.read_bytes()[:2] != b"PG":
-        return "output is not a PGS stream"
+    if not vobsub:
+        with tmp.open("rb") as f:
+            if f.read(2) != b"PG":
+                return "output is not a PGS stream"
     return None
 
 
-def _place(tmp: Path, target: Path, vobsub: bool) -> Optional[str]:
+def _place(tmp: Path, target: Path, vobsub: bool) -> str | None:
     """Move tmp file(s) to target name(s). Returns an error if the name is taken
     by a different file; an identical existing file counts as success."""
     sources = _pair(tmp, vobsub)
     dests = [target.with_suffix(src.suffix) for src in sources]
-    for src, dst in zip(sources, dests):
+    for src, dst in zip(sources, dests, strict=True):
         if dst.exists() and not filecmp.cmp(src, dst, shallow=False):
             return f"{dst.name} already exists with different content"
     placed: list[Path] = []
-    for src, dst in zip(sources, dests):
+    for src, dst in zip(sources, dests, strict=True):
         if dst.exists():
             continue  # identical, saved by an earlier interrupted run
         try:
             os.link(src, dst)  # fails if dst exists: never overwrites
         except FileExistsError:
+            error: str | None = f"{dst.name} appeared in the meantime"
+        except OSError:  # file systems without hard links
+            error = _copy_new(src, dst)
+        else:
+            error = None
+        if error is not None:
             _rollback(placed)
-            return f"{dst.name} appeared in the meantime"
-        except OSError:
-            try:  # file systems without hard links
-                with open(dst, "xb") as f_out, open(src, "rb") as f_in:
-                    shutil.copyfileobj(f_in, f_out)
-            except OSError as exc:
-                _rollback(placed)
-                return f"could not write {dst.name}: {exc}"
+            return error
         placed.append(dst)
+    return None
+
+
+def _copy_new(src: Path, dst: Path) -> str | None:
+    """Copy src to dst, which must not exist yet; returns an error or None."""
+    try:
+        f_out = dst.open("xb")
+    except FileExistsError:
+        return f"{dst.name} appeared in the meantime"
+    except OSError as exc:
+        return f"could not write {dst.name}: {exc}"
+    try:
+        with f_out, src.open("rb") as f_in:
+            shutil.copyfileobj(f_in, f_out)
+    except OSError as exc:
+        _rollback([dst])  # ours, and only partly written
+        return f"could not write {dst.name}: {exc}"
     return None
 
 
 def _rollback(paths: list[Path]) -> None:
     for p in paths:
-        try:
+        with suppress(OSError):
             p.unlink()
-        except OSError:
-            pass
 
 
 # --------------------------------------------------------------------------- remux + verify
@@ -382,13 +393,16 @@ def temp_path(mkv: Path) -> Path:
 
 def remux(mkv: Path, remove_ids: list[int], timeout: int) -> Path:
     tmp = temp_path(mkv)
-    if tmp.exists():
-        tmp.unlink()
+    tmp.unlink(missing_ok=True)
     ids = ",".join(str(i) for i in remove_ids)
-    proc = run_tool(
-        [MKVMERGE, "-q", "-o", str(tmp), "--subtitle-tracks", f"!{ids}", str(mkv)],
-        timeout=timeout,
-    )
+    try:
+        proc = tools.run(
+            [MKVMERGE, "-q", "-o", str(tmp), "--subtitle-tracks", f"!{ids}", str(mkv)],
+            timeout=timeout,
+        )
+    except BaseException:
+        _rollback([tmp])
+        raise
     if proc.returncode not in (0, 1):  # 1 = warnings, file still written
         _rollback([tmp])
         raise StripError(
@@ -402,18 +416,18 @@ def remux(mkv: Path, remove_ids: list[int], timeout: int) -> Path:
 
 
 def verify(
-    original: dict,
-    new: dict,
+    original: dict[str, Any],
+    new: dict[str, Any],
     removed: list[int],
     kept_image_ids: list[int],
     new_ffprobe: tuple[int, int],
-) -> Optional[str]:
+) -> str | None:
     """Return a reason if the remuxed file doesn't match expectations, else None."""
     expected = [t for t in original["tracks"] if t["id"] not in removed]
     got = new.get("tracks", [])
     if len(got) != len(expected):
         return f"expected {len(expected)} tracks, found {len(got)}"
-    for want, have in zip(expected, got):
+    for want, have in zip(expected, got, strict=True):
         if want["type"] != have["type"]:
             return f"track order changed ({want['type']} became {have['type']})"
         for key in KEPT_PROPERTIES:
@@ -440,32 +454,30 @@ def verify(
     return None
 
 
-def _chapters(info: dict) -> int:
+def _chapters(info: dict[str, Any]) -> int:
     return sum(c.get("num_entries", 0) for c in info.get("chapters", []))
 
 
-def _secs(ns: Optional[int]) -> str:
+def _secs(ns: int | None) -> str:
     return "?" if not ns else f"{ns / 1e9:.1f} s"
 
 
 def swap(tmp: Path, mkv: Path) -> None:
     """Replace mkv with tmp in one step. The new file gets a new modification
     time on purpose, so Jellyfin re-reads its track list on the next scan."""
-    with open(tmp, "rb+") as f:
+    with tmp.open("rb") as f:
         os.fsync(f.fileno())
-    try:
+    with suppress(OSError):
         shutil.copymode(mkv, tmp)
-    except OSError:
-        pass
     os.replace(tmp, mkv)
 
 
 # --------------------------------------------------------------------------- one file
 
 
-def inspect(
+def plan_for(
     mkv: Path, root: Path, location: str, untagged_language: str
-) -> Optional[Plan]:
+) -> Plan | None:
     """Plan for one MKV, or None if it has no image subtitle tracks."""
     info = identify(mkv)
     tracks = image_tracks(info)
@@ -494,10 +506,9 @@ def ensure_archive_marker(root: Path) -> None:
         marker.touch()
 
 
-def strip(
-    plan: Plan, timeout: int, before_swap: Optional[Callable[[], bool]] = None
-) -> Result:
-    """Save, remux, verify, swap. Any failure leaves the original untouched."""
+def apply(plan: Plan, timeout: int) -> Result:
+    """Save, remux, verify, swap. Any failure, or a stop request, leaves the
+    original untouched."""
     mkv = plan.mkv
     for t in plan.unextractable:
         log.warning("  keeping %s: mkvextract can't save this format", t.describe())
@@ -511,8 +522,8 @@ def strip(
             "skipped",
             kept=len(plan.tracks),
             detail=(
-                f"mkvmerge sees {len(plan.info['tracks'])} tracks but ffprobe sees {tracks_seen}; "
-                "a remux could lose tracks"
+                f"mkvmerge sees {len(plan.info['tracks'])} tracks but ffprobe sees "
+                f"{tracks_seen}; a remux could lose tracks"
             ),
         )
 
@@ -542,8 +553,8 @@ def strip(
         )
         if reason:
             raise StripError(f"remuxed file failed checks: {reason}")
-        if before_swap is not None and not before_swap():
-            raise StripError("stopped before replacing the file")
+        if tools.STOP.is_set():
+            raise tools.Stopped
         swap(tmp, mkv)
     except BaseException:
         _rollback([tmp])

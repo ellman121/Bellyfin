@@ -49,6 +49,10 @@ first.
 ## Development
 
 ```sh
+pyenv install 3.12                         # the version in .python-version, as in Docker and CI
+pip install -r requirements-dev.txt        # ffsubsync, ruff, pyright, pyyaml (as in CI)
+ruff check . && ruff format --check .      # lint and formatting
+pyright && pyright -p .github/scripts      # type check
 python3 -m unittest discover -s tests -v   # fake ffsubsync; real MKVToolNix + ffmpeg if installed
 python3 tests/e2e.py --shift 3             # real ffsubsync + ffmpeg + espeak-ng
 python3 tests/check_config.py              # settings consistent across files

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- **Errors no longer stop the app**: an unexpected problem with one file is
+  logged and counted as failed, and the run carries on with the next file.
+  A run that fails as a whole is tried again at the next run time.
+- **Stopping is quick**: the tool working on a file is stopped and that file is
+  left unchanged; the next run starts it again. Temp files left behind by an
+  earlier forced stop are cleaned up. A subtitle sync that times out no longer
+  leaves ffmpeg running.
+- **Untagged language** accepts three-letter codes such as `eng` and converts
+  them; values that aren't a language code fall back to `en` with an error in
+  the log.
+- `it` and `he` in subtitle names are no longer read as Italian and Hebrew
+  (they're everyday English words, like `no` and `hi`); `ita`/`italian` and
+  `heb`/`hebrew` still are.
+- Files that couldn't be renamed are counted in the run summary.
+
 ## 0.4.0
 
 - **Image subtitle removal** (new, off by default): PGS and VobSub tracks are

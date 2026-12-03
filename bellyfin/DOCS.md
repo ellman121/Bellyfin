@@ -43,8 +43,8 @@ Each setting has a description on the settings page.
   continues where this one stopped. Useful for the first, long run.
 
 Bellyfin remembers what it has handled, so later runs only touch files that are
-new or have changed. Stopping the app is always safe: a subtitle or MKV that's
-being written is either finished or rolled back.
+new or have changed. Stopping the app is always safe and quick: the subtitle
+or MKV being worked on is left unchanged, and the next run starts it again.
 
 ## Skipping folders
 

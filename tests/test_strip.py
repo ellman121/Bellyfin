@@ -6,26 +6,27 @@ the real mkvmerge/mkvextract/ffprobe/ffmpeg; they're skipped if those are missin
 Run from the repo root:  python3 -m unittest discover -s tests -v
 """
 
-import importlib.util
 import logging
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bellyfin"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-spec = importlib.util.spec_from_file_location(
-    "bellyfin", ROOT / "bellyfin" / "bellyfin.py"
+import bellyfin  # after sys.path setup
+import strip
+import tools
+from fixtures import (
+    LibraryCase,
+    make_dvb_mkv,
+    make_mkv,
+    tools_available,
+    tracks,
 )
-bellyfin = importlib.util.module_from_spec(spec)
-sys.modules["bellyfin"] = bellyfin
-spec.loader.exec_module(bellyfin)
-import strip  # noqa: E402  (after sys.path setup)
-from fixtures import make_dvb_mkv, make_mkv, tools_available, tracks  # noqa: E402
 
 real = unittest.skipUnless(tools_available(), "needs ffmpeg and MKVToolNix")
 
@@ -101,46 +102,35 @@ class LogicTest(unittest.TestCase):
         ok = strip.verify(orig, good, [2], [], (3, 0))
         self.assertIsNone(ok)
         flag_lost = info_with(("S_TEXT/UTF8", {"language": "eng"}), chapters=4)
-        self.assertIn("default_track", strip.verify(orig, flag_lost, [2], [], (3, 0)))
+        self.assertIn(
+            "default_track", strip.verify(orig, flag_lost, [2], [], (3, 0)) or ""
+        )
         short = info_with(
             ("S_TEXT/UTF8", {"language": "eng", "default_track": True}),
             chapters=4,
             duration=3_000_000_000,
         )
-        self.assertIn("duration", strip.verify(orig, short, [2], [], (3, 0)))
+        self.assertIn("duration", strip.verify(orig, short, [2], [], (3, 0)) or "")
         no_chapters = info_with(
             ("S_TEXT/UTF8", {"language": "eng", "default_track": True})
         )
-        self.assertIn("chapters", strip.verify(orig, no_chapters, [2], [], (3, 0)))
-        self.assertIn("ffprobe", strip.verify(orig, good, [2], [], (2, 0)))
+        self.assertIn(
+            "chapters", strip.verify(orig, no_chapters, [2], [], (3, 0)) or ""
+        )
+        self.assertIn("ffprobe", strip.verify(orig, good, [2], [], (2, 0)) or "")
         missing = info_with(chapters=4)
-        self.assertIn("expected 3 tracks", strip.verify(orig, missing, [2], [], (2, 0)))
-
-
-class Base(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        base = Path(self.tmp.name)
-        self.media = base / "media"
-        self.media.mkdir()
-        self.work = base / "work"
-        self.state = base / "state.json"
-        bellyfin.UNDO_FILE = base / "config" / "undo-renames.sh"
-        bellyfin.HISTORY_FILE = base / "config" / "run-history.log"
-        self.options = dict(
-            bellyfin.DEFAULTS,
-            media_paths=[str(self.media)],
-            dry_run=False,
-            strip_image_subtitles=True,
-            sync_subtitles=False,
-            rename_files=False,
+        self.assertIn(
+            "expected 3 tracks", strip.verify(orig, missing, [2], [], (2, 0)) or ""
         )
 
-    def tearDown(self):
-        self.tmp.cleanup()
 
-    def run_once(self, **overrides):
-        return bellyfin.run(dict(self.options, **overrides), state_path=self.state)
+class Base(LibraryCase):
+    def setUp(self):
+        super().setUp()
+        self.work = self.base / "work"
+        self.options.update(
+            strip_image_subtitles=True, sync_subtitles=False, rename_files=False
+        )
 
     def episode(self, rel="Show/Season 1/Show S01E01.mkv", subs=None):
         subs = (
@@ -255,9 +245,10 @@ class StripRunTest(Base):
     def test_failed_check_leaves_original(self):
         mkv = self.episode()
         before = mkv.read_bytes()
-        with mock.patch.object(
-            strip, "verify", return_value="simulated mismatch"
-        ), self.assertLogs("bellyfin", level="ERROR") as logs:
+        with (
+            mock.patch.object(strip, "verify", return_value="simulated mismatch"),
+            self.assertLogs("bellyfin", level="ERROR") as logs,
+        ):
             counts = self.run_once()
         self.assertEqual(counts["strip_failed"], 1)
         self.assertEqual(mkv.read_bytes(), before)
@@ -275,9 +266,10 @@ class StripRunTest(Base):
         before = mkv.read_bytes()
         # Recording.mkv has no image track mkvmerge can see, so it's "clean";
         # make sure a file whose counts disagree is never remuxed:
-        with mock.patch.object(
-            strip, "ffprobe_counts", return_value=(99, 0)
-        ), self.assertLogs("bellyfin", level="WARNING"):
+        with (
+            mock.patch.object(strip, "ffprobe_counts", return_value=(99, 0)),
+            self.assertLogs("bellyfin", level="WARNING"),
+        ):
             counts = self.run_once()
         self.assertEqual(counts["strip_skipped"], 1)
         self.assertEqual(mkv.read_bytes(), before)
@@ -295,21 +287,40 @@ class StripRunTest(Base):
         self.assertEqual(counts["strip_skipped"], 1)
         self.assertIn("hard-linked", "\n".join(logs.output))
         (self.work / "link.mkv").unlink()
-        Usage = type("Usage", (), {"free": 10})
-        with mock.patch.object(
-            strip.shutil, "disk_usage", return_value=Usage()
-        ), self.assertLogs("bellyfin", level="WARNING") as logs:
+        with (
+            mock.patch.object(
+                strip.shutil, "disk_usage", return_value=SimpleNamespace(free=10)
+            ),
+            self.assertLogs("bellyfin", level="WARNING") as logs,
+        ):
             counts = self.run_once()
         self.assertEqual(counts["strip_skipped"], 1)
         self.assertIn("not enough free space", "\n".join(logs.output))
         self.assertIn("S_HDMV/PGS", self.codecs(mkv))
 
-    def test_leftover_temp_file_removed(self):
-        mkv = self.episode(subs=[{"kind": "srt", "language": "eng"}])
+    def test_stop_before_swap_leaves_original(self):
+        mkv = self.episode()
+        before = mkv.read_bytes()
+        self.addCleanup(tools.STOP.clear)
+
+        def stop_during_checks(*_args):
+            tools.STOP.set()  # as the signal handler would; the checks pass
+
+        with mock.patch.object(strip, "verify", side_effect=stop_during_checks):
+            counts = self.run_once()
+        self.assertEqual((counts["stripped"], counts["strip_failed"]), (0, 0))
+        self.assertEqual(mkv.read_bytes(), before)
+        self.assertFalse(strip.temp_path(mkv).exists())
+
+    def test_leftovers_removed(self):
+        mkv = self.episode(subs=[{"kind": "pgs", "language": "eng"}])
         leftover = strip.temp_path(mkv)
         leftover.write_bytes(b"half a remux")
+        stale = self.archive() / (strip.EXTRACT_DIR_PREFIX + "killed")
+        stale.mkdir(parents=True)
         self.run_once()
         self.assertFalse(leftover.exists())
+        self.assertFalse(stale.exists())
 
     def test_other_formats_untouched(self):
         mp4 = self.media / "Clip" / "Clip.mp4"

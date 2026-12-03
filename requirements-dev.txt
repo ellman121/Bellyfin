@@ -1,0 +1,6 @@
+# Python packages for lint, type checks, tests and the settings check (CI
+# installs these too):  pip install -r requirements-dev.txt
+-r bellyfin/requirements.txt
+pyright==1.1.414
+pyyaml==6.0.4
+ruff==0.17.6

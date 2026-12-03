@@ -1,4 +1,5 @@
-"""Test fixtures: tiny MKV files with image-based subtitle tracks.
+"""Test fixtures: a temporary media library to run Bellyfin on, and tiny MKV
+files with image-based subtitle tracks.
 
 PGS has no encoder in ffmpeg, so a minimal valid .sup is written by hand
 (one display set showing a small block, one clearing it). ffmpeg converts that
@@ -11,9 +12,37 @@ import json
 import shutil
 import struct
 import subprocess
+import tempfile
+import unittest
 from pathlib import Path
+from typing import Any
+
+import bellyfin
 
 TOOLS = ("ffmpeg", "mkvmerge", "mkvextract")
+
+
+class LibraryCase(unittest.TestCase):
+    """A temporary media folder, state file and config folder for test runs."""
+
+    def setUp(self) -> None:
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.media = self.base / "media"
+        self.media.mkdir()
+        self.state = self.base / "state.json"
+        self.undo_file = self.base / "config" / "undo-renames.sh"
+        self.history_file = self.base / "config" / "run-history.log"
+        self.options = dict(
+            bellyfin.DEFAULTS, media_paths=[str(self.media)], dry_run=False
+        )
+
+    def run_once(self, **overrides: Any) -> dict[str, int]:
+        return bellyfin.Run(
+            dict(self.options, **overrides),
+            state_path=self.state,
+            undo_file=self.undo_file,
+            history_file=self.history_file,
+        ).execute()
 
 
 def tools_available() -> bool:
@@ -64,9 +93,12 @@ def write_pgs(
     path.write_bytes(bytes(out))
 
 
-def run(*cmd, ok=(0,)) -> None:
+def run(*cmd: object, ok: tuple[int, ...] = (0,)) -> None:
     proc = subprocess.run(
-        [str(c) for c in cmd], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        [str(c) for c in cmd],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        check=False,  # ok lists the exit codes that count as success
     )
     if proc.returncode not in ok:
         raise RuntimeError(
@@ -74,10 +106,12 @@ def run(*cmd, ok=(0,)) -> None:
         )
 
 
-def make_mkv(path: Path, work: Path, tracks: list[dict], seconds: int = 5) -> Path:
+def make_mkv(
+    path: Path, work: Path, subs: list[dict[str, Any]], seconds: int = 5
+) -> Path:
     """Build an MKV with video, audio and the requested subtitle tracks.
 
-    tracks: dicts with kind ("pgs", "vobsub", "srt"), language, and
+    subs: dicts with kind ("pgs", "vobsub", "srt"), language, and
     optional forced (bool), name (str), default (bool).
     (ffmpeg's DVB output lacks headers mkvmerge accepts; see make_dvb_mkv.)
     """
@@ -106,7 +140,7 @@ def make_mkv(path: Path, work: Path, tracks: list[dict], seconds: int = 5) -> Pa
     sup = work / "src.sup"
     write_pgs(sup)
     args = ["mkvmerge", "-q", "-o", path, base]
-    for i, t in enumerate(tracks):
+    for i, t in enumerate(subs):
         kind = t["kind"]
         if kind == "pgs":
             src = sup
@@ -161,6 +195,6 @@ def make_dvb_mkv(path: Path, work: Path, seconds: int = 5) -> Path:
     return path
 
 
-def tracks(path: Path) -> list[dict]:
+def tracks(path: Path) -> list[dict[str, Any]]:
     info = json.loads(subprocess.check_output(["mkvmerge", "-J", str(path)]))
     return info["tracks"]

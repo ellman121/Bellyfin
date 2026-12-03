@@ -36,7 +36,7 @@ configuration:
         description: Pair a subtitle whose name doesn't start with a video's name with the folder's only video, or with the one whose distinctive words it shares.
       untagged_language:
         name: Untagged language
-        description: Subtitles in this language get no language tag (Title.srt); others get one (Title.ja.srt). ISO 639-1 code.
+        description: Subtitles in this language get no language tag (Title.srt); others get one (Title.ja.srt). ISO 639-1 code such as en; three-letter codes such as eng are converted.
   file_renaming:
     name: File renaming
     description: Tidies names to "Title (Year).ext" and renames subtitles, posters and other sidecar files to match. Every rename is recorded in undo-renames.sh.

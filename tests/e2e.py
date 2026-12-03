@@ -33,6 +33,12 @@ LINES = [
 ]
 
 
+def check(ok, message):
+    """Fail the end-to-end test (unlike assert, this also works under python -O)."""
+    if not ok:
+        sys.exit(f"E2E FAILED: {message}")
+
+
 def sh(*cmd):
     subprocess.run(
         cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -64,6 +70,8 @@ def ts(t):
 
 def first_start(srt_text):
     m = re.search(r"(\d\d):(\d\d):(\d\d),(\d\d\d) -->", srt_text)
+    if m is None:
+        raise ValueError("subtitle has no cue timestamp")
     h, mi, s, ms = map(int, m.groups())
     return h * 3600 + mi * 60 + s + ms / 1000
 
@@ -188,18 +196,19 @@ def main():
             BELLYFIN_UNDO_FILE=str(tmp / "config" / "undo-renames.sh"),
             BELLYFIN_HISTORY_FILE=str(tmp / "config" / "run-history.log"),
         )
-        run = subprocess.run(
+        first = subprocess.run(
             [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
             env=env,
             capture_output=True,
             text=True,
+            check=False,  # the checks below report what went wrong
         )
-        print(run.stdout + run.stderr)
+        print(first.stdout + first.stderr)
 
         if args.messy:
-            assert (media / "Test Film (2026).mp4").is_file(), "video was not renamed"
+            check((media / "Test Film (2026).mp4").is_file(), "video was not renamed")
             srt = media / "Test Film (2026).srt"
-            assert srt.is_file(), "subtitle was not renamed"
+            check(srt.is_file(), "subtitle was not renamed")
             print((tmp / "config" / "undo-renames.sh").read_text())
         fixed = first_start(srt.read_text())
         moved = fixed - early
@@ -209,22 +218,25 @@ def main():
         )
         backup = media / (srt.name + ".orig")
         if args.shift:
-            assert backup.is_file(), "backup missing"
+            check(backup.is_file(), "backup missing")
         else:
-            assert not backup.exists(), "in-sync file should be left alone"
-        assert (
-            abs(moved - args.shift) < 0.25
-        ), "subtitle was not shifted by the expected amount"
+            check(not backup.exists(), "in-sync file should be left alone")
+        check(
+            abs(moved - args.shift) < 0.25,
+            "subtitle was not shifted by the expected amount",
+        )
 
         rerun = subprocess.run(
             [sys.executable, str(ROOT / "bellyfin" / "bellyfin.py")],
             env=env,
             capture_output=True,
             text=True,
+            check=False,
         )
-        assert (
-            "1 subtitles already handled" in rerun.stdout + rerun.stderr
-        ), "second run should skip the synced file"
+        check(
+            "1 subtitles already handled" in rerun.stdout + rerun.stderr,
+            "second run should skip the synced file",
+        )
         print((tmp / "config" / "run-history.log").read_text())
         print("E2E OK")
 
