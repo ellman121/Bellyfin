@@ -1,5 +1,5 @@
 name: Bellyfin
-version: "0.4.0"
+version: "0.4.1"
 slug: bellyfin
 description: Keeps a Jellyfin library tidy, with clean file names, subtitles synced to the audio and no image subtitles that force transcoding
 url: https://github.com/ellman121/Bellyfin

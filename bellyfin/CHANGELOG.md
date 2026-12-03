@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - **Errors no longer stop the app**: an unexpected problem with one file is
   logged and counted as failed, and the run carries on with the next file.
