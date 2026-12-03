@@ -1,4 +1,5 @@
-"""Unit tests for bellyfin.py using a fake ffsubsync.
+"""Unit tests for the coordinator, discovery, renaming and subtitle sync (with a
+fake ffsubsync).
 
 Run from the repo root:  python3 -m unittest discover -s tests -v
 """
@@ -18,8 +19,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "bellyfin"))
 import bellyfin  # after sys.path setup
+import library
 import naming
+import subtitle_sync
+import summary
 from fixtures import LibraryCase
+from options import DEFAULTS, load_options
 
 # Mimics ffsubsync's CLI and log lines. FAKE_MODE: ok | low | fail | zero | negative
 FAKE = textwrap.dedent(
@@ -46,11 +51,11 @@ FAKE = textwrap.dedent(
 
 def find_jobs(
     root: Path, video_exts: list[str], sub_exts: list[str], fuzzy: bool = True
-) -> list[bellyfin.Job]:
+) -> list[library.Job]:
     """Every (subtitle, video) pair under root, as a run would pair them."""
     return [
         job
-        for folder in bellyfin.walk(root, video_exts, sub_exts, fuzzy)
+        for folder in library.walk(root, video_exts, sub_exts, fuzzy)
         for job in folder.jobs
     ]
 
@@ -61,7 +66,7 @@ class Base(LibraryCase):
         fake = self.base / "ffsubsync"
         fake.write_text(FAKE)
         fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-        self.enterContext(mock.patch.object(bellyfin, "FFSUBSYNC", str(fake)))
+        self.enterContext(mock.patch.object(subtitle_sync, "FFSUBSYNC", str(fake)))
         self.enterContext(mock.patch.dict(os.environ, FAKE_MODE="ok"))
 
     def make(self, rel, text="1\n00:00:01,000 --> 00:00:02,000\nhi\n"):
@@ -205,14 +210,16 @@ class SyncTest(Base):
 
     def test_history_is_capped(self):
         self.history_file.parent.mkdir(parents=True, exist_ok=True)
-        self.history_file.write_text("old\n" * (bellyfin.HISTORY_MAX_LINES + 5))
+        self.history_file.write_text("old\n" * (summary.HISTORY_MAX_LINES + 5))
         self.run_once()
         lines = self.history_file.read_text().splitlines()
-        self.assertEqual(len(lines), bellyfin.HISTORY_MAX_LINES)
+        self.assertEqual(len(lines), summary.HISTORY_MAX_LINES)
 
     def test_summary_without_counts(self):
-        counts = dict.fromkeys(bellyfin.COUNT_KEYS, 0)
-        self.assertIn("nothing", bellyfin.summary_lines(counts, 0.1, False, False)[1])
+        rows = [row for f in bellyfin.FEATURES for row in f.summary_rows]
+        counts = dict.fromkeys((row.key for row in rows), 0)
+        lines = summary.summary_lines(rows, counts, 0.1, False, False)
+        self.assertIn("nothing", lines[1])
 
     def test_skips_hidden_dirs_and_backups(self):
         self.make(".trash/a.mp4", "")
@@ -326,7 +333,7 @@ class SyncTest(Base):
 
     def test_leftover_subtitle_temp_file_removed(self):
         self.make("a.mp4", "")
-        leftover = self.make(".a.srt" + bellyfin.TMP_SUFFIX)
+        leftover = self.make(".a.srt" + subtitle_sync.TMP_SUFFIX)
         self.run_once()
         self.assertFalse(leftover.exists())
 
@@ -336,7 +343,7 @@ class OptionsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "options.json"
             path.write_text(json.dumps(data))
-            return bellyfin.load_options(path)
+            return load_options(path)
 
     def test_sections_map_to_internal_names(self):
         o = self.load(
@@ -392,20 +399,20 @@ class OptionsTest(unittest.TestCase):
 class StartupTest(unittest.TestCase):
     def missing(self, **options):
         with mock.patch.object(bellyfin.shutil, "which", return_value=None):
-            return bellyfin.missing_tools(dict(bellyfin.DEFAULTS, **options))
+            return bellyfin.missing_tools(dict(DEFAULTS, **options))
 
     def test_missing_tools_name_the_feature_that_needs_them(self):
         self.assertEqual(
             self.missing(sync_subtitles=True, strip_image_subtitles=True),
-            [
+            [  # in the order of FEATURES
+                "mkvmerge not found; Image subtitle removal needs it",
+                "mkvextract not found; Image subtitle removal needs it",
+                "ffprobe not found; Image subtitle removal needs it",
                 "ffsubsync not found; Subtitle sync needs it",
                 (
                     "ffmpeg not found; Subtitle sync (ffsubsync reads audio with it) "
                     "needs it"
                 ),
-                "mkvmerge not found; Image subtitle removal needs it",
-                "mkvextract not found; Image subtitle removal needs it",
-                "ffprobe not found; Image subtitle removal needs it",
             ],
         )
 

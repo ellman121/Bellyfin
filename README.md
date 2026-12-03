@@ -60,6 +60,28 @@ The end-to-end tests also need ffmpeg and espeak-ng, and the image subtitle
 tests need MKVToolNix (they're skipped without it): `brew install ffmpeg
 espeak-ng mkvtoolnix`.
 
+### Code layout
+
+`bellyfin/bellyfin.py` only coordinates: it starts runs on schedule, walks the
+library and hands each folder to every enabled feature in turn (its `FEATURES`
+list). Each feature lives in its own module, as a class with the same shape.
+
+| Module | What's in it |
+|---|---|
+| `bellyfin.py` | Entry point, schedule, startup checks, the `Run` coordinator |
+| `renaming.py` | **File renaming**: tidy names, undo script |
+| `image_subtitles.py` | **Image subtitle removal**: which MKVs, and the save/remux/verify engine |
+| `subtitle_sync.py` | **Subtitle sync**: running ffsubsync and reading its result, backups |
+| `library.py` | Finding folders with videos, pairing subtitles with videos |
+| `naming.py` | Name rules: clean video names, subtitle names, languages |
+| `options.py` | Settings, their defaults and sections |
+| `state.py` | The state file of what earlier runs did |
+| `summary.py` | The summary block in the log and `run-history.log` |
+| `tools.py` | Running external tools at low priority; stopping promptly |
+
+To add a feature, write a module with a class like the ones above and add it to
+`FEATURES`.
+
 To try unreleased changes on a device, copy the `bellyfin` folder into Home
 Assistant's `local_apps` folder and delete the `image:` line from its
 `config.yaml`, so Home Assistant builds it locally instead of pulling a
