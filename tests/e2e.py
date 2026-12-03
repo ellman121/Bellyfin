@@ -171,7 +171,10 @@ def main():
                 "-f",
                 "lavfi",
                 "-i",
-                "anullsrc=r=16000:cl=mono",
+                # A noise floor ~80 dB down rather than digital silence: ffmpeg
+                # 9.1's AAC encoder never finishes 16 kHz audio that starts
+                # with digital silence. Speech detection ignores noise this low.
+                "anoisesrc=r=16000:a=0.0001:seed=1",
                 "-t",
                 str(t),
                 silence,
@@ -230,10 +233,6 @@ def main():
             "libx264",
             "-preset",
             "ultrafast",
-            # 48 kHz: ffmpeg 9.1's AAC encoder never finishes 16 kHz audio that
-            # starts with silence, as this does.
-            "-ar",
-            "48000",
             "-c:a",
             "aac",
             video,
@@ -259,6 +258,10 @@ def main():
                     "schedule": {"times": [], "run_on_start": True, "dry_run": False},
                     "library": {"media_paths": [str(tmp / "media")]},
                     "file_renaming": {"enabled": args.messy},
+                    # The test video has no framerate mismatch, but on a clip
+                    # this short ffsubsync can score a 23.976/24 correction
+                    # (×0.999) as a better fit; the test checks the offset only.
+                    "subtitle_sync": {"extra_args": "--no-fix-framerate"},
                 }
             )
         )

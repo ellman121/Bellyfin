@@ -49,14 +49,16 @@ first.
 ## Development
 
 ```sh
-pyenv install 3.12                         # the version in .python-version, as in Docker and CI
-pip install -r requirements-dev.txt        # ffsubsync, ruff, pyright, pyyaml (as in CI)
-ruff check . && ruff format --check .      # lint and formatting
-pyright && pyright -p .github/scripts      # type check
-python3 -m unittest discover -s tests -v   # fake ffsubsync; real MKVToolNix + ffmpeg if installed
-python3 tests/e2e.py --shift 3             # real ffsubsync + ffmpeg + espeak-ng
-python3 tests/check_config.py              # settings consistent across files
+pyenv install 3.12                    # the version in .python-version, as in Docker and CI
+pip install -r requirements-dev.txt   # ffsubsync, ruff, pyright, pyyaml (as in CI)
+make test                             # everything CI runs
+make check                            # the same without the slow end-to-end tests
+make                                  # list every target (lint, types, unit, e2e, format, …)
 ```
+
+The end-to-end tests also need ffmpeg and espeak-ng, and the image subtitle
+tests need MKVToolNix (they're skipped without it): `brew install ffmpeg
+espeak-ng mkvtoolnix`.
 
 To try unreleased changes on a device, copy the `bellyfin` folder into Home
 Assistant's `local_apps` folder and delete the `image:` line from its
